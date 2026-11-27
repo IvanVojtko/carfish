@@ -50,6 +50,15 @@ Page {
                 onClicked: controller.usbAutoStart = checked
             }
 
+            ValueButton {
+                label: qsTr("Music player")
+                value: controller.mediaApp === "" ? qsTr("None")
+                                                  : (controller.appName(controller.mediaApp) || controller.mediaApp)
+                description: qsTr("Opened when Android Auto starts. The car shows and controls "
+                                  + "whichever player is playing.")
+                onClicked: pageStack.push(Qt.resolvedUrl("PlayerPickerPage.qml"))
+            }
+
             TextField {
                 width: parent.width
                 enabled: !controller.running
