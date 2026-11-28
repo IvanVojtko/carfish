@@ -176,32 +176,66 @@ ContactsAdaptor::ContactsAdaptor(ContactsHelper *helper)
 {
 }
 
-// The executable of the D-Bus caller, via its pid ("" if unknown).
-static QString callerExe(const QDBusConnection &bus, const QString &sender, uint *uid)
+static const char *kCarfishExe = "/usr/bin/carfish";
+
+// Whether the D-Bus caller runs the Carfish binary: its executable is
+// /usr/bin/carfish, or it is an app-launcher booster (how the home screen
+// starts apps: the booster process loads the app binary as code) with
+// /usr/bin/carfish mapped executable. Returns what it found for the log.
+static bool callerIsCarfish(const QDBusConnection &bus, const QString &sender, uint *uid, QString *what)
 {
     QDBusConnectionInterface *iface = bus.interface();
     const QDBusReply<uint> pid = iface->servicePid(sender);
     const QDBusReply<uint> u = iface->serviceUid(sender);
     *uid = u.isValid() ? u.value() : uint(-1);
-    if (!pid.isValid())
-        return QString();
+    if (!pid.isValid()) {
+        *what = QStringLiteral("unknown caller");
+        return false;
+    }
+    const QByteArray proc = QByteArrayLiteral("/proc/") + QByteArray::number(pid.value());
     char buf[512];
-    const QByteArray link = QByteArrayLiteral("/proc/") + QByteArray::number(pid.value()) + QByteArrayLiteral("/exe");
-    const ssize_t n = ::readlink(link.constData(), buf, sizeof buf - 1);
-    return n > 0 ? QString::fromLocal8Bit(buf, int(n)) : QString();
+    const ssize_t n = ::readlink((proc + "/exe").constData(), buf, sizeof buf - 1);
+    QByteArray exe = n > 0 ? QByteArray(buf, int(n)) : QByteArray();
+    if (exe.endsWith(" (deleted)")) // the binary was replaced by an update
+        exe.chop(10);
+    *what = QString::fromLocal8Bit(exe);
+    if (exe == kCarfishExe)
+        return true;
+    if (!exe.startsWith("/usr/libexec/mapplauncherd/"))
+        return false;
+    QFile maps(QString::fromLatin1(proc + "/maps"));
+    if (!maps.open(QIODevice::ReadOnly))
+        return false;
+    // "addr perms offset dev inode path"
+    while (!maps.atEnd()) {
+        const QByteArray line = maps.readLine().trimmed();
+        const QList<QByteArray> f = line.split(' ');
+        if (f.size() >= 2 && f.at(1).contains('x')
+                && (line.endsWith(QByteArray(" ") + kCarfishExe) || line.endsWith(QByteArray(" ") + kCarfishExe + " (deleted)")))
+            return true;
+    }
+    return false;
 }
 
 QStringList ContactsAdaptor::GetContacts()
 {
-    if (calledFromDBus()) {
+    return m_helper->contactsForCaller();
+}
+
+QStringList ContactsHelper::contactsForCaller()
+{
+    if (!calledFromDBus()) {
+        qWarning() << "carfish-helper: contacts call without a D-Bus context; refusing";
+        return QStringList();
+    }
+    {
         uint uid = uint(-1);
-        QString exe = callerExe(connection(), message().service(), &uid);
-        exe.remove(QStringLiteral(" (deleted)")); // the app binary was replaced by an update
-        if (uid != 0 && exe != QLatin1String("/usr/bin/carfish")) {
+        QString exe;
+        if (!callerIsCarfish(connection(), message().service(), &uid, &exe) && uid != 0) {
             qWarning() << "carfish-helper: contacts refused for" << (exe.isEmpty() ? QStringLiteral("unknown caller") : exe);
             sendErrorReply(QDBusError::AccessDenied, QStringLiteral("only Carfish may read contacts"));
             return QStringList();
         }
     }
-    return m_helper->contacts();
+    return contacts();
 }
