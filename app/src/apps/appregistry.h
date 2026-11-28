@@ -22,6 +22,7 @@ public:
         QString exec;       // Exec line (with field codes)
         QString icon;
         QString categories; // XDG Categories string
+        QString package;    // Android package (X-apkd-packageName), "" for native apps
         bool android = false;
     };
 

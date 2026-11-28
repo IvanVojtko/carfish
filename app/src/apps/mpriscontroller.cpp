@@ -235,12 +235,72 @@ void MprisController::refresh()
             break;
         }
     }
+    QString preferredSvc;
+    if (playingSvc.isEmpty() && !m_preferred.isEmpty()) {
+        for (const QString &svc : list) {
+            if (isPreferred(svc)) {
+                preferredSvc = svc;
+                break;
+            }
+        }
+    }
     if (!playingSvc.isEmpty())
         selectPlayer(playingSvc);
+    else if (!preferredSvc.isEmpty())
+        selectPlayer(preferredSvc);
     else if (list.contains(m_service))
         readState();
     else
         selectPlayer(list.first());
+}
+
+// "Jolla Media Player" / "com.spotify.music" / "jolla-mediaplayer" ->
+// "jollamediaplayer" etc., so names compare across bus names, MPRIS Identity
+// and .desktop ids.
+static QString normalise(const QString &s)
+{
+    QString out;
+    for (const QChar c : s)
+        if (c.isLetterOrNumber())
+            out += c.toLower();
+    return out;
+}
+
+void MprisController::setPreferredPlayer(const QStringList &hints)
+{
+    QStringList norm;
+    for (const QString &h : hints) {
+        const QString n = normalise(h);
+        if (n.size() >= 3 && !norm.contains(n))
+            norm << n;
+    }
+    if (norm == m_preferred)
+        return;
+    m_preferred = norm;
+    refresh();
+}
+
+// Whether an MPRIS service is the user's chosen player: one of the hints is
+// part of its bus name (App Support names Android players after the package),
+// or equals its Identity / DesktopEntry.
+bool MprisController::isPreferred(const QString &service) const
+{
+    const QString bus = normalise(service.mid(kPrefix.size()));
+    for (const QString &h : m_preferred)
+        if (bus.contains(h))
+            return true;
+    static const QString rootIface = QStringLiteral("org.mpris.MediaPlayer2");
+    for (const QString &prop : { QStringLiteral("Identity"), QStringLiteral("DesktopEntry") }) {
+        QDBusMessage msg = QDBusMessage::createMethodCall(service, kPath, kPropsIface, QStringLiteral("Get"));
+        msg << rootIface << prop;
+        const QDBusMessage reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 500);
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+            continue;
+        const QString v = normalise(reply.arguments().first().value<QDBusVariant>().variant().toString());
+        if (!v.isEmpty() && m_preferred.contains(v))
+            return true;
+    }
+    return false;
 }
 
 void MprisController::onPropertiesChanged(const QString &iface, const QVariantMap &, const QStringList &)

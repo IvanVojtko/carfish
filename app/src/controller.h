@@ -133,6 +133,7 @@ private slots:
 
 private:
     void syncUsbAutoStartUnit();
+    void syncPreferredPlayer();           // tell MPRIS which player the user chose
     void setState(const QString &state);
     void scrubOldLog();
     void startSession(Transport *transport);

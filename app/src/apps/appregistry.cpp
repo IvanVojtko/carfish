@@ -48,6 +48,7 @@ void AppRegistry::refresh()
             e.icon = de.value(QStringLiteral("Icon")).toString();
             e.categories = de.value(QStringLiteral("Categories")).toString();
             // Android apps run through apkd; detect by the launcher or an apkd key.
+            e.package = de.value(QStringLiteral("X-apkd-packageName")).toString();
             e.android = e.exec.contains(QStringLiteral("apkd-launcher"))
                     || id.startsWith(QStringLiteral("apkd_"))
                     || de.contains(QStringLiteral("X-apkd-packageName"));

@@ -132,6 +132,8 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     // Carry settings over from before the rename so an upgrade keeps the user's
     // cert/key paths and chosen media app (the Spotify auto-launch).
     migrateLegacySettings();
+    syncPreferredPlayer();
+    connect(m_apps, &AppRegistry::changed, this, &Controller::syncPreferredPlayer);
     m_logLocation = m_settings.value(QStringLiteral("logLocation"), false).toBool();
     scrubOldLog();
     m_mode = m_settings.value(QStringLiteral("mode"), int(Wireless)).toInt();
@@ -316,7 +318,19 @@ void Controller::setMediaApp(const QString &id)
     if (id == mediaApp())
         return;
     m_settings.setValue(QStringLiteral("mediaApp"), id);
+    syncPreferredPlayer();
     emit mediaAppChanged();
+}
+
+// The chosen music player is also the one the car's now-playing pane shows
+// when several players are open and none is playing.
+void Controller::syncPreferredPlayer()
+{
+    QStringList hints;
+    const QString id = mediaApp();
+    if (const AppRegistry::Entry *e = id.isEmpty() ? nullptr : m_apps->find(id))
+        hints << e->name << e->id << e->package;
+    m_mpris->setPreferredPlayer(hints);
 }
 
 bool Controller::autoStart() const

@@ -54,8 +54,8 @@ Page {
                 label: qsTr("Music player")
                 value: controller.mediaApp === "" ? qsTr("None")
                                                   : (controller.appName(controller.mediaApp) || controller.mediaApp)
-                description: qsTr("Opened when Android Auto starts. The car shows and controls "
-                                  + "whichever player is playing.")
+                description: qsTr("Opened when Android Auto starts. The car shows whichever player "
+                                  + "is playing, or this one when none is.")
                 onClicked: pageStack.push(Qt.resolvedUrl("PlayerPickerPage.qml"))
             }
 

@@ -67,6 +67,11 @@ public:
     // Re-scan the bus and (re)choose the active player.
     Q_INVOKABLE void refresh();
 
+    // The player the user picked (Settings -> Music player), as identifying
+    // strings: app name, .desktop id, Android package. When nothing is playing
+    // it wins over other open players. Empty list = no preference.
+    void setPreferredPlayer(const QStringList &hints);
+
 signals:
     void changed();
     void positionChanged();
@@ -85,6 +90,7 @@ private:
     void checkState();                       // async: re-read if status/track changed unannounced
     void confirmSoon();                      // re-check a few times after a transport command
     void setPlayerConnected(const QString &service, bool on);
+    bool isPreferred(const QString &service) const;
 
     QString m_service;        // the chosen player's bus name, empty if none
     bool m_playing = false;
@@ -96,4 +102,5 @@ private:
     QString m_trackId;        // mpris:trackid of the current track (queue highlight)
     QVariantList m_queue;     // current TrackList entries
     bool m_wantQueue = false; // keep the queue refreshed after the user opened it
+    QStringList m_preferred;  // normalised hints for the user's chosen player
 };
