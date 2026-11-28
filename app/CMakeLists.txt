@@ -151,6 +151,13 @@ if(DESKTOP_BUILD)
     target_link_libraries(carfish-preview Qt5::Quick Qt5::Gui Qt5::DBus)
 endif()
 
+# Automatic start: a user service that starts Android Auto when a car connects
+# (Bluetooth or USB). Built for the host too, for testing on a private bus.
+add_executable(carfish-autostartd daemon/autostartd.cpp)
+target_include_directories(carfish-autostartd PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(carfish-autostartd Qt5::Core Qt5::DBus)
+install(TARGETS carfish-autostartd RUNTIME DESTINATION bin)
+
 # Device-only: the privileged system helper. It runs as root (via systemd) and
 # drives connman, so the unprivileged app can join the car's WiFi and keep the
 # internet on cellular on a stock Sailfish OS.

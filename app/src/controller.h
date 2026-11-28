@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDBusAbstractAdaptor>
 #include <QObject>
 #include <QPointer>
 #include <QSettings>
@@ -41,7 +42,6 @@ class Controller : public QObject
     Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QString navApp READ navApp WRITE setNavApp NOTIFY navAppChanged)
     Q_PROPERTY(QString mediaApp READ mediaApp WRITE setMediaApp NOTIFY mediaAppChanged)
-    Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY autoStartChanged)
     // Open Carfish and start wired Android Auto when a USB cable is plugged in.
     Q_PROPERTY(bool usbAutoStart READ usbAutoStart WRITE setUsbAutoStart NOTIFY usbAutoStartChanged)
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
@@ -74,15 +74,21 @@ public:
     void setNavApp(const QString &id);
     QString mediaApp() const;
     void setMediaApp(const QString &id);
-    bool autoStart() const;
-    void setAutoStart(bool on);
     bool usbAutoStart() const;
     void setUsbAutoStart(bool on);
-    // A USB cable was plugged in (helper signal, or the app was launched for
-    // it with --usb-autostart): try wired Android Auto for a short while.
-    // launched = the app was started just for this, so it closes again if no
-    // car answers (e.g. the cable goes to a computer).
-    void startUsbAuto(bool launched);
+    // Automatic start (carfish-autostartd tells us over D-Bus, see AppAdaptor).
+    // A car connected: mode "usb" (cable plugged into a USB host) or "wireless"
+    // (a Bluetooth device whose rule is wireless; device = its BlueZ path).
+    void carConnected(const QString &mode, const QString &device, const QString &name);
+    // That car went away: stop its session, and close if opened just for it.
+    void carDisconnected(const QString &mode, const QString &device);
+    // The app was launched by carfish-autostartd (closes again when the car leaves).
+    void setLaunchedForCar(bool on) { m_launchedForCar = on; }
+    // Paired Bluetooth devices that may be cars, for the settings page:
+    // [{address, path, name, androidAuto, connected, rule}], cars first.
+    Q_INVOKABLE QVariantList btCars() const;
+    // rule: "wireless" or "off".
+    Q_INVOKABLE void setBtCarRule(const QString &address, const QString &rule);
     QString trafficKey() const;
     void setTrafficKey(const QString &key);
     bool trafficEnabled() const;
@@ -129,7 +135,7 @@ signals:
     void appsChanged();
     void navAppChanged();
     void mediaAppChanged();
-    void autoStartChanged();
+    void btCarsChanged();
     void usbAutoStartChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
@@ -141,11 +147,9 @@ public:
     // Durable log line (carfish.log, journal and the in-app log).
     void appendLog(const QString &line);
 
-private slots:
-    void onCablePlugged();
-
 private:
-    void syncUsbAutoStartUnit();
+    void startUsbAuto();                  // wired Android Auto for a plugged cable
+    void syncAutostartService();          // the user unit running carfish-autostartd
     void syncPreferredPlayer();
     void syncMapServers();                 // effective tile/routing URLs to the car map           // tell MPRIS which player the user chose
     void setState(const QString &state);
@@ -155,16 +159,17 @@ private:
     void launchBackendApps();
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
     void savePreviewFrame(const QImage &rgba); // write the preview PNG (throttled)
-    void checkAutoStart();                 // poll for a connected car
-    bool usbCarConnected() const;          // AOA gadget actively configured by a head unit
-    bool aaHeadUnitConnected() const;      // a paired BlueZ device advertising AA is connected
 
     QQmlEngine *m_engine;
     QSettings m_settings;
     bool m_logLocation = false; // keep GPS positions in the log (setting logLocation)
     bool m_usbAuto = false;         // the running USB attempt was started by a cable plug
-    bool m_usbAutoLaunched = false; // ... and the app was launched just for it
+    bool m_launchedForCar = false;  // the app was launched by carfish-autostartd
     int m_usbAutoPrevMode = 0;      // the mode to put back if no car answers
+    QString m_wirelessTarget;       // next wireless start: only this BlueZ device
+    QString m_sessionDevice;        // the device the running wireless session targets
+    bool m_resumeWireless = false;  // USB took over from wireless: go back if no car answers
+    QString m_resumeDevice;         // ... to this device
     QTimer m_usbAutoTimer;
     int m_usbReconnects = 0;            // automatic USB reconnects in a row
     bool m_usbReconnectPending = false; // one is scheduled (cancelled by Stop)
@@ -199,7 +204,24 @@ private:
     QPointer<Transport> m_transport;
     QPointer<aap::Session> m_session;
 
-    QTimer m_autoDetect;       // polls for a car when auto-start is enabled
-    bool m_carPresent = false; // edge-trigger: only auto-start on connect
     int m_previewFrames = 0;   // frames seen in preview mode (for throttling)
+};
+
+// Session-bus face of the app (org.carfish.App, /org/carfish/App) for
+// carfish-autostartd: a car connected or left.
+class AppAdaptor : public QDBusAbstractAdaptor
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.carfish.App1")
+public:
+    explicit AppAdaptor(Controller *c) : QDBusAbstractAdaptor(c), m_c(c) {}
+
+public slots:
+    void CarConnected(const QString &mode, const QString &device, const QString &name)
+    { m_c->carConnected(mode, device, name); }
+    void CarDisconnected(const QString &mode, const QString &device)
+    { m_c->carDisconnected(mode, device); }
+
+private:
+    Controller *m_c;
 };

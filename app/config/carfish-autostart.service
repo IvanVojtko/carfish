@@ -1,0 +1,13 @@
+# carfish-autostartd: starts Android Auto when a car connects over Bluetooth
+# or a USB cable is plugged into one (per-car rules in Carfish's settings).
+# Enabled by the app on start.
+[Unit]
+Description=Carfish: start Android Auto when a car connects
+
+[Service]
+ExecStart=/usr/bin/carfish-autostartd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=user-session.target

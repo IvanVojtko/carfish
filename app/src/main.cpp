@@ -1,6 +1,8 @@
 #include "controller.h"
 
 #include <QCommandLineParser>
+#include <QDBusConnection>
+#include <QDBusError>
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -150,9 +152,14 @@ int main(int argc, char *argv[])
     view->rootContext()->setContextProperty(QStringLiteral("controller"), &controller);
     view->setSource(SailfishApp::pathToMainQml());
     view->show();
-    // Launched by the carfish-usb-autostart user unit: a USB cable was plugged in.
-    if (app->arguments().contains(QStringLiteral("--usb-autostart")))
-        QTimer::singleShot(0, &controller, [&controller] { controller.startUsbAuto(true); });
+    // Automatic start: carfish-autostartd calls us here (launching us with
+    // --autostarted first when we aren't running).
+    controller.setLaunchedForCar(app->arguments().contains(QStringLiteral("--autostarted")));
+    new AppAdaptor(&controller);
+    QDBusConnection session = QDBusConnection::sessionBus();
+    if (!session.registerObject(QStringLiteral("/org/carfish/App"), &controller)
+            || !session.registerService(QStringLiteral("org.carfish.App")))
+        controller.appendLog(QStringLiteral("automatic start unavailable: %1").arg(session.lastError().message()));
     return app->exec();
 #endif
 }

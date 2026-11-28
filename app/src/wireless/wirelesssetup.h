@@ -24,6 +24,10 @@ public:
 
     bool start(QString *error);
     void stop();
+    // Connect only to this paired head unit (BlueZ device path), e.g. the car
+    // whose Bluetooth connection triggered an automatic start. Empty = every
+    // paired device that may be a car. Set before start().
+    void setTarget(const QString &devicePath) { m_target = devicePath; }
     // Optional: kick the AA profile on a paired head unit, e.g. from the UI.
     void connectHeadUnit(const QString &devicePath);
     // Re-arm the whole bring-up after a session dropped (called by the Controller
@@ -68,6 +72,8 @@ private:
     QTimer m_negotiateTimeout;    // give up if the head unit goes silent mid-bootstrap
     QTimer m_reconnect;           // backoff before re-initiating a failed bring-up
     bool m_reconnectPending = false; // a reconnect is already queued (dedupe)
+    QString m_target;                // only this device ("" = all candidates)
+    void connectTargets();
     bool m_stopped = false;       // user pressed Stop; do not auto-retry
     int m_retryCount = 0;         // consecutive bring-up failures (for backoff)
 

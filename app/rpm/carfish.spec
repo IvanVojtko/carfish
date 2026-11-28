@@ -85,12 +85,10 @@ install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/org.carfish.Helper.ser
 install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-helper.service \
    %{buildroot}%{_unitdir}/carfish-helper.service
 
-# User units: open Carfish when a USB cable is plugged in (enabled from the
-# app's "Start when a USB cable is plugged in" setting).
-install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-usb-autostart.path \
-   %{buildroot}/usr/lib/systemd/user/carfish-usb-autostart.path
-install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-usb-autostart.service \
-   %{buildroot}/usr/lib/systemd/user/carfish-usb-autostart.service
+# User unit: carfish-autostartd, which starts Android Auto when a car connects
+# over Bluetooth or USB (enabled by the app).
+install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-autostart.service \
+   %{buildroot}/usr/lib/systemd/user/carfish-autostart.service
 
 %post
 # Load the new udev rule and apply it to an already-present accessory node so
@@ -123,13 +121,13 @@ fi
 %defattr(-,root,root,-)
 %{_bindir}/%{name}
 %{_bindir}/%{name}-helper
+%{_bindir}/%{name}-autostartd
 %{_datadir}/%{name}
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 %{_datadir}/dbus-1/system.d/carfish-helper.conf
 %{_datadir}/dbus-1/system-services/org.carfish.Helper.service
 %{_unitdir}/carfish-helper.service
-/usr/lib/systemd/user/carfish-usb-autostart.path
-/usr/lib/systemd/user/carfish-usb-autostart.service
+/usr/lib/systemd/user/carfish-autostart.service
 /lib/udev/rules.d/999-carfish-aoa.rules
 %{_datadir}/dbus-1/system.d/carfish.conf

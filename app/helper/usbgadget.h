@@ -117,18 +117,21 @@ signals:
     // A USB host (a car or a computer, not a plain charger) was just plugged
     // in while no wired session was running.
     void cablePlugged();
+    // The cable went away (the bus stayed "not attached" for 3 s, outside our
+    // own gadget switching), during a wired session or not.
+    void cableUnplugged();
 
 private:
     // Cable watch: kernel uevents (power supply / USB) wake a short poll of the
     // UDC state; "not attached" -> "configured" outside our own gadget work is a
-    // plug. Also touches kPlugTrigger when the app isn't running, which the
-    // user unit carfish-usb-autostart.path watches to launch it.
+    // plug, and a lasting "not attached" an unplug. carfish-autostartd (a user
+    // service) acts on both.
     void setupCableWatch();
     void onUevent();
     void checkCable();
+    QString udcState() const;
+    bool recentGadgetWork() const;
     bool busy() const;
-    static bool appRunning();
-    static void touchPlugTrigger();
     int m_uevent = -1;
     QTimer *m_cablePoll = nullptr;
     int m_pollTicks = 0;
@@ -155,6 +158,7 @@ public slots:
 
 signals:
     void CablePlugged();
+    void CableUnplugged();
     void Ready(const QString &ffsDir);
     void StartRequested(const QString &model, const QString &serial);
     void Failed(const QString &reason);

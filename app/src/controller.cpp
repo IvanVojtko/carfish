@@ -11,6 +11,7 @@
 #include "transport/usbhelperclient.h"
 #include "util/credentials.h"
 #include "util/uanetwork.h"
+#include "util/autostartrules.h"
 #include "wireless/bluezprofile.h"
 #include "wireless/wirelesssetup.h"
 
@@ -141,17 +142,8 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     m_state = tr("Idle");
     refreshCertStatus();
 
-    // Auto-start (poll for a connected car and begin projection on its own) is
-    // disabled for now — projection is started from the Start button instead. The
-    // machinery is kept so it can be re-enabled later.
-    m_autoDetect.setInterval(3000);
-    connect(&m_autoDetect, &QTimer::timeout, this, &Controller::checkAutoStart);
-
-    // USB auto-start: the helper reports a plugged-in cable on the system bus
-    // (and launches us through a user unit when we aren't running).
-    QDBusConnection::systemBus().connect(QStringLiteral("org.carfish.Helper"), QStringLiteral("/org/carfish/Usb"),
-                                         QStringLiteral("org.carfish.Usb1"), QStringLiteral("CablePlugged"),
-                                         this, SLOT(onCablePlugged()));
+    // Automatic start: carfish-autostartd watches Bluetooth and the USB cable
+    // and calls carConnected()/carDisconnected() (launching us first if needed).
     m_usbAutoTimer.setSingleShot(true);
     m_usbAutoTimer.setInterval(15000);
     connect(&m_usbAutoTimer, &QTimer::timeout, this, [this] {
@@ -160,14 +152,23 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_usbAuto = false;
         appendLog(tr("USB: no car started Android Auto within %1 s; normal USB is back")
                       .arg(m_usbAutoTimer.interval() / 1000));
+        const bool resume = m_resumeWireless;
         stop();
+        if (resume) {
+            // The cable went to a port without wired Android Auto (charging or
+            // media only): carry on wirelessly.
+            appendLog(tr("USB: back to wireless Android Auto"));
+            m_wirelessTarget = m_resumeDevice;
+            start(Wireless);
+            return;
+        }
         m_mode = m_usbAutoPrevMode;
         m_settings.setValue(QStringLiteral("mode"), m_mode);
         emit modeChanged();
-        if (m_usbAutoLaunched)
+        if (m_launchedForCar)
             QTimer::singleShot(1500, qApp, &QCoreApplication::quit);
     });
-    syncUsbAutoStartUnit();
+    syncAutostartService();
 }
 
 bool Controller::usbAutoStart() const
@@ -180,48 +181,129 @@ void Controller::setUsbAutoStart(bool on)
     if (on == usbAutoStart())
         return;
     m_settings.setValue(QStringLiteral("usbAutoStart"), on);
-    m_settings.sync();
-    syncUsbAutoStartUnit();
+    m_settings.sync(); // carfish-autostartd reads the file
     emit usbAutoStartChanged();
 }
 
-// The user unit that launches Carfish on a plug when it isn't running. Run on
-// every start too, so the unit follows the setting after reinstalls.
-void Controller::syncUsbAutoStartUnit()
+// carfish-autostartd runs as a user service whenever the session is up; it
+// does nothing for cars without a rule. Enabled on every start so it follows
+// reinstalls. The 0.4 USB-only path unit it replaces is switched off.
+void Controller::syncAutostartService()
 {
 #ifndef CARFISH_DESKTOP
     // daemon-reload first: after an install the user manager hasn't read the unit yet.
     QProcess::startDetached(QStringLiteral("sh"),
                             { QStringLiteral("-c"),
-                              QStringLiteral("systemctl --user daemon-reload; systemctl --user %1 --now "
-                                             "carfish-usb-autostart.path")
-                                  .arg(usbAutoStart() ? QStringLiteral("enable") : QStringLiteral("disable")) });
+                              QStringLiteral("systemctl --user daemon-reload; "
+                                             "systemctl --user disable --now carfish-usb-autostart.path 2>/dev/null; "
+                                             "rm -f \"$HOME/.config/systemd/user/user-session.target.wants/carfish-usb-autostart.path\"; "
+                                             "systemctl --user enable --now carfish-autostart.service") });
 #endif
 }
 
-void Controller::onCablePlugged()
+void Controller::startUsbAuto()
 {
-    if (usbAutoStart())
-        startUsbAuto(false);
-}
-
-void Controller::startUsbAuto(bool launched)
-{
-    if (!usbAutoStart()) {
-        if (launched)
-            QTimer::singleShot(0, qApp, &QCoreApplication::quit);
-        return;
-    }
-    if (m_running)
-        return; // a session (e.g. wireless) is already up
     appendLog(tr("USB cable plugged in: looking for a car (auto-start)"));
     m_usbAutoPrevMode = m_mode;
-    m_usbAutoLaunched = launched;
     start(Usb);
     if (!m_running)
         return;
     m_usbAuto = true;
     m_usbAutoTimer.start(15000);
+}
+
+void Controller::carConnected(const QString &mode, const QString &device, const QString &name)
+{
+    if (mode == QLatin1String("usb")) {
+        if (!usbAutoStart())
+            return;
+        if (m_running && m_mode == Usb)
+            return;
+        if (m_running && m_mode == Wireless) {
+            // A cable is the deliberate, steadier choice: switch to wired.
+            appendLog(tr("USB cable plugged in during wireless Android Auto: switching to USB"));
+            m_usbReconnectPending = false;
+            const QString device = m_sessionDevice;
+            endSession(tr("switching to USB"));
+            m_resumeWireless = true;
+            m_resumeDevice = device;
+        } else if (m_running) {
+            return;
+        }
+        startUsbAuto();
+    } else if (mode == QLatin1String("wireless")) {
+        if (m_running)
+            return; // already projecting (a cable session wins over Bluetooth)
+        appendLog(tr("%1 connected over Bluetooth: starting wireless Android Auto (auto-start)")
+                      .arg(name.isEmpty() ? device : name));
+        m_wirelessTarget = device;
+        start(Wireless);
+    }
+}
+
+void Controller::carDisconnected(const QString &mode, const QString &device)
+{
+    if (!m_running)
+        return;
+    const bool ours = mode == QLatin1String("usb")
+            ? m_mode == Usb
+            : (m_mode == Wireless && (m_sessionDevice.isEmpty() || m_sessionDevice == device));
+    if (!ours)
+        return;
+    appendLog(mode == QLatin1String("usb") ? tr("USB cable unplugged: stopping Android Auto")
+                                           : tr("the car disconnected Bluetooth: stopping Android Auto"));
+    stop();
+    if (m_launchedForCar) {
+        appendLog(tr("closing Carfish (it was opened for the car)"));
+        QTimer::singleShot(1500, qApp, &QCoreApplication::quit);
+    }
+}
+
+QVariantList Controller::btCars() const
+{
+    QVariantList out;
+    QDBusMessage call = QDBusMessage::createMethodCall(
+        QStringLiteral("org.bluez"), QStringLiteral("/"),
+        QStringLiteral("org.freedesktop.DBus.ObjectManager"), QStringLiteral("GetManagedObjects"));
+    const QDBusMessage reply = QDBusConnection::systemBus().call(call, QDBus::Block, 3000);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return out;
+    const QDBusArgument arg = reply.arguments().first().value<QDBusArgument>();
+    QVariantList cars, others;
+    arg.beginMap(); // a{oa{sa{sv}}}
+    while (!arg.atEnd()) {
+        arg.beginMapEntry();
+        QDBusObjectPath path;
+        QMap<QString, QVariantMap> ifaces;
+        arg >> path >> ifaces;
+        arg.endMapEntry();
+        const QVariantMap dev = ifaces.value(QStringLiteral("org.bluez.Device1"));
+        if (dev.isEmpty() || !dev.value(QStringLiteral("Paired")).toBool())
+            continue;
+        if (!autostart::notACarReason(dev.value(QStringLiteral("Class")).toUInt()).isEmpty())
+            continue; // headphones, computers, watches...
+        const QString address = dev.value(QStringLiteral("Address")).toString();
+        const bool aa = autostart::advertisesAndroidAuto(dev.value(QStringLiteral("UUIDs")).toStringList());
+        QVariantMap m;
+        m[QStringLiteral("address")] = address;
+        m[QStringLiteral("path")] = path.path();
+        m[QStringLiteral("name")] = dev.value(QStringLiteral("Alias"), dev.value(QStringLiteral("Name"))).toString();
+        m[QStringLiteral("androidAuto")] = aa;
+        m[QStringLiteral("connected")] = dev.value(QStringLiteral("Connected")).toBool();
+        m[QStringLiteral("rule")] = autostart::btRule(m_settings, address, aa);
+        (aa ? cars : others) << m;
+    }
+    arg.endMap();
+    return cars + others;
+}
+
+void Controller::setBtCarRule(const QString &address, const QString &rule)
+{
+    if (rule != autostart::kWireless() && rule != autostart::kOff())
+        return;
+    m_settings.setValue(autostart::btKey(address), rule);
+    m_settings.sync(); // carfish-autostartd reads the file
+    emit btCarsChanged();
 }
 
 Controller::~Controller()
@@ -332,11 +414,6 @@ void Controller::syncPreferredPlayer()
     if (const AppRegistry::Entry *e = id.isEmpty() ? nullptr : m_apps->find(id))
         hints << e->name << e->id << e->package;
     m_mpris->setPreferredPlayer(hints);
-}
-
-bool Controller::autoStart() const
-{
-    return m_settings.value(QStringLiteral("autoStart"), false).toBool();
 }
 
 QString Controller::trafficKey() const
@@ -458,99 +535,6 @@ void Controller::setMapHeadingUp(bool on)
         m_screen->setMapHeadingUp(on);
 }
 
-void Controller::setAutoStart(bool on)
-{
-    if (on == autoStart())
-        return;
-    m_settings.setValue(QStringLiteral("autoStart"), on);
-    emit autoStartChanged();
-    m_carPresent = false;
-    if (on)
-        m_autoDetect.start();
-    else
-        m_autoDetect.stop();
-}
-
-// Poll for a connected car; auto-start projection on the connect transition.
-// Edge-triggered (only when the car first appears) so a failed attempt or a
-// still-plugged car doesn't loop. Works for any car -- nothing is hardcoded.
-static QString readSysLine(const QString &path)
-{
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
-        return QString();
-    return QString::fromLatin1(f.readLine()).trimmed();
-}
-
-// A car over USB means the Android Open Accessory gadget is actively configured
-// by the head unit -- NOT merely that /dev/usb_accessory exists, since that node
-// lingers after a session even while unplugged (which made auto-start loop).
-bool Controller::usbCarConnected() const
-{
-    if (!QFile::exists(QStringLiteral("/dev/usb_accessory")))
-        return false;
-    const QString state = readSysLine(QStringLiteral("/sys/class/android_usb/android0/state"));
-    const QString funcs = readSysLine(QStringLiteral("/sys/class/android_usb/android0/functions"));
-    if (!state.isEmpty()) // host enumerated us AND we're in accessory mode
-        return state == QLatin1String("CONFIGURED") && funcs.contains(QStringLiteral("accessory"));
-    // Fallback (no android_usb sysfs): require a UDC configured by a host.
-    const QStringList udcs = QDir(QStringLiteral("/sys/class/udc"))
-                                 .entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString &u : udcs)
-        if (readSysLine(QStringLiteral("/sys/class/udc/%1/state").arg(u)) == QLatin1String("configured"))
-            return true;
-    return false;
-}
-
-void Controller::checkAutoStart()
-{
-    if (!autoStart())
-        return;
-    const bool usb = usbCarConnected();
-    const bool bt = !usb && aaHeadUnitConnected();
-    const bool present = usb || bt;
-    if (present && !m_carPresent && !m_running) {
-        appendLog(tr("car detected (%1) — auto-starting").arg(usb ? QStringLiteral("USB")
-                                                                   : QStringLiteral("Bluetooth")));
-        start(usb ? Usb : Wireless);
-    }
-    m_carPresent = present;
-}
-
-bool Controller::aaHeadUnitConnected() const
-{
-    QDBusMessage call = QDBusMessage::createMethodCall(
-        QStringLiteral("org.bluez"), QStringLiteral("/"),
-        QStringLiteral("org.freedesktop.DBus.ObjectManager"), QStringLiteral("GetManagedObjects"));
-    const QDBusMessage reply = QDBusConnection::systemBus().call(call);
-    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
-        return false;
-
-    const QDBusArgument arg = reply.arguments().first().value<QDBusArgument>();
-    bool found = false;
-    arg.beginMap(); // a{oa{sa{sv}}}
-    while (!arg.atEnd() && !found) {
-        arg.beginMapEntry();
-        QDBusObjectPath path;
-        QMap<QString, QVariantMap> ifaces;
-        arg >> path >> ifaces;
-        arg.endMapEntry();
-        const QVariantMap dev = ifaces.value(QStringLiteral("org.bluez.Device1"));
-        if (dev.isEmpty() || !dev.value(QStringLiteral("Connected")).toBool())
-            continue;
-        const QStringList uuids = dev.value(QStringLiteral("UUIDs")).toStringList();
-        for (const QString &u : uuids) {
-            if (u.compare(BluezProfile::kAndroidAutoUuid, Qt::CaseInsensitive) == 0
-                    || u.compare(BluezProfile::kAndroidAutoUuidReversed, Qt::CaseInsensitive) == 0) {
-                found = true;
-                break;
-            }
-        }
-    }
-    arg.endMap();
-    return found;
-}
-
 void Controller::refreshApps()
 {
     m_apps->refresh();
@@ -583,6 +567,9 @@ void Controller::launchBackendApps()
 
 void Controller::start(int mode)
 {
+    // Only an automatic start aims at one car; a start from the UI tries all.
+    const QString target = m_wirelessTarget;
+    m_wirelessTarget.clear();
     if (m_running)
         return;
     m_mode = mode;
@@ -608,6 +595,8 @@ void Controller::start(int mode)
     switch (mode) {
     case Wireless: {
         m_wireless = new WirelessSetup(this);
+        m_wireless->setTarget(target);
+        m_sessionDevice = target;
         connect(m_wireless, &WirelessSetup::status, this, [this](const QString &s) {
             setState(s);
             appendLog(s);
@@ -786,6 +775,7 @@ void Controller::startSession(Transport *transport)
 void Controller::stop()
 {
     m_usbReconnectPending = false;
+    m_resumeWireless = false;
     endSession(tr("stopped"));
 }
 

@@ -42,12 +42,27 @@ Page {
                 }
             }
 
-            TextSwitch {
-                text: qsTr("Start when a USB cable is plugged in")
-                description: qsTr("Opens Carfish and starts Android Auto over USB. If no car answers "
-                                  + "within 15 s (a computer or charger), normal USB comes back.")
-                checked: controller.usbAutoStart
-                onClicked: controller.usbAutoStart = checked
+            ValueButton {
+                id: autoStartButton
+                function summary() {
+                    var cars = controller.btCars(), n = 0
+                    for (var i = 0; i < cars.length; ++i)
+                        if (cars[i].rule === "wireless") ++n
+                    var parts = []
+                    if (controller.usbAutoStart) parts.push(qsTr("USB"))
+                    if (n > 0) parts.push(n === 1 ? qsTr("1 car") : qsTr("%1 cars").arg(n))
+                    return parts.length ? parts.join(", ") : qsTr("Off")
+                }
+                property string summaryText: summary()
+                label: qsTr("Automatic start")
+                value: summaryText
+                description: qsTr("Start Android Auto when a car connects over Bluetooth or USB.")
+                onClicked: pageStack.push(Qt.resolvedUrl("AutoStartPage.qml"))
+                Connections {
+                    target: controller
+                    onBtCarsChanged: autoStartButton.summaryText = autoStartButton.summary()
+                    onUsbAutoStartChanged: autoStartButton.summaryText = autoStartButton.summary()
+                }
             }
 
             ValueButton {

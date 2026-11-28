@@ -1,4 +1,5 @@
 #include "bluezprofile.h"
+#include "util/autostartrules.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -102,38 +103,6 @@ void BluezProfile::connectDevice(const QString &devicePath)
     });
 }
 
-// Why a paired device clearly isn't a car, from its Bluetooth Class of Device,
-// or an empty string when it may be one (car audio, hands-free, or unknown).
-// Used only for the fallback when no device advertises the AA UUID, so we
-// don't page the user's headphones, watch or laptop on every attempt.
-static QString notACarReason(quint32 cls)
-{
-    if (cls == 0)
-        return QString(); // class unknown: could be the car
-    const quint32 major = (cls >> 8) & 0x1f;
-    const quint32 minor = (cls >> 2) & 0x3f;
-    switch (major) {
-    case 1: return QStringLiteral("computer");
-    case 2: return QStringLiteral("phone");
-    case 5: return QStringLiteral("keyboard/mouse");
-    case 6: return QStringLiteral("printer/camera");
-    case 7: return QStringLiteral("wearable");
-    case 8: return QStringLiteral("toy");
-    case 9: return QStringLiteral("health device");
-    case 4: // audio/video: keep hands-free (2) and car audio (8)
-        switch (minor) {
-        case 1: return QStringLiteral("headset");
-        case 5: return QStringLiteral("loudspeaker");
-        case 6: return QStringLiteral("headphones");
-        case 7: return QStringLiteral("portable audio");
-        case 12: case 13: case 14: case 15: case 16: return QStringLiteral("video device");
-        default: return QString();
-        }
-    default:
-        return QString();
-    }
-}
-
 void BluezProfile::connectKnownHeadUnits()
 {
     if (m_fd >= 0) {
@@ -165,7 +134,7 @@ void BluezProfile::connectKnownHeadUnits()
         if (dev.isEmpty() || !dev.value(QStringLiteral("Paired")).toBool())
             continue;
         const QString name = dev.value(QStringLiteral("Alias"), dev.value(QStringLiteral("Name"))).toString();
-        const QString why = notACarReason(dev.value(QStringLiteral("Class")).toUInt());
+        const QString why = autostart::notACarReason(dev.value(QStringLiteral("Class")).toUInt());
         if (why.isEmpty())
             allPaired << path.path();
         else

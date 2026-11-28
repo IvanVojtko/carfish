@@ -992,8 +992,6 @@ void UsbGadget::stop()
 // ---------------------------------------------------------------------------
 // ------------------------------------------------------------ cable watch
 
-static const char *kPlugTrigger = "/run/carfish/usb-plugged";
-
 void UsbGadget::setupCableWatch()
 {
     const QStringList udcs = QDir(QString::fromLatin1(kUdcClass)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
@@ -1065,57 +1063,46 @@ bool UsbGadget::busy() const
     return false;
 }
 
-void UsbGadget::checkCable()
+QString UsbGadget::udcState() const
 {
     const QStringList udcs = QDir(QString::fromLatin1(kUdcClass)).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     if (udcs.isEmpty())
-        return;
-    const QString state = readTrim(QStringLiteral("%1/%2/state").arg(QLatin1String(kUdcClass), udcs.first()));
-    if (state == m_udcState)
+        return QString();
+    return readTrim(QStringLiteral("%1/%2/state").arg(QLatin1String(kUdcClass), udcs.first()));
+}
+
+// Our own sessions unbind/rebind the controller, which looks just like a replug.
+bool UsbGadget::recentGadgetWork() const
+{
+    return m_lastGadgetWork.isValid() && m_lastGadgetWork.elapsed() < 10000;
+}
+
+void UsbGadget::checkCable()
+{
+    const QString state = udcState();
+    if (state.isEmpty() || state == m_udcState)
         return;
     const QString old = m_udcState;
     m_udcState = state;
-    if (old != QLatin1String("not attached") || state != QLatin1String("configured"))
+    const QString detached = QStringLiteral("not attached");
+    if (state == detached) {
+        // A rebind passes through "not attached" for well under a second; a
+        // pulled cable stays there. (The worker runs for a whole wired session,
+        // so busy() can't tell an unplug from our own work.)
+        QTimer::singleShot(3000, this, [this, detached] {
+            if (udcState() != detached || recentGadgetWork())
+                return;
+            emit log(QStringLiteral("usb: cable unplugged"));
+            emit cableUnplugged();
+        });
         return;
-    // Our own sessions unbind/rebind the controller, which looks just like a plug.
-    if (busy() || (m_lastGadgetWork.isValid() && m_lastGadgetWork.elapsed() < 10000))
+    }
+    if (old != detached || state != QLatin1String("configured"))
         return;
-    const bool app = appRunning();
-    emit log(QStringLiteral("usb: cable plugged into a USB host%1")
-                 .arg(app ? QString() : QStringLiteral("; asking the session to open Carfish")));
+    if (busy() || recentGadgetWork())
+        return;
+    emit log(QStringLiteral("usb: cable plugged into a USB host"));
     emit cablePlugged();
-    if (!app)
-        touchPlugTrigger();
-}
-
-// Is the Carfish app (not this helper) running? Launched through the booster,
-// its argv[0] is still the binary path.
-bool UsbGadget::appRunning()
-{
-    const QStringList pids = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString &pid : pids) {
-        if (pid.isEmpty() || !pid.at(0).isDigit())
-            continue;
-        QFile f(QStringLiteral("/proc/%1/cmdline").arg(pid));
-        if (!f.open(QIODevice::ReadOnly))
-            continue;
-        const QByteArray argv0 = f.read(256).split('\0').value(0);
-        const QByteArray base = argv0.mid(argv0.lastIndexOf('/') + 1);
-        if (base == "carfish")
-            return true;
-    }
-    return false;
-}
-
-void UsbGadget::touchPlugTrigger()
-{
-    ::mkdir("/run/carfish", 0755);
-    QFile f(QString::fromLatin1(kPlugTrigger));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(QByteArray::number(QDateTime::currentMSecsSinceEpoch()) + '\n');
-        f.close();
-        ::chmod(kPlugTrigger, 0644);
-    }
 }
 
 UsbAdaptor::UsbAdaptor(UsbGadget *usb)
@@ -1127,6 +1114,7 @@ UsbAdaptor::UsbAdaptor(UsbGadget *usb)
     connect(m_usb, &UsbGadget::failed, this, &UsbAdaptor::Failed);
     connect(m_usb, &UsbGadget::log, this, &UsbAdaptor::Log);
     connect(m_usb, &UsbGadget::cablePlugged, this, &UsbAdaptor::CablePlugged);
+    connect(m_usb, &UsbGadget::cableUnplugged, this, &UsbAdaptor::CableUnplugged);
 }
 
 void UsbAdaptor::Start()

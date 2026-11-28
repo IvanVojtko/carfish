@@ -152,7 +152,7 @@ bool WirelessSetup::start(QString *error)
     // is registered, reach out to the head unit instead of waiting for it.
     QTimer::singleShot(500, this, [this] {
         emit log(tr("looking for a paired Android Auto head unit to connect to"));
-        m_profile->connectKnownHeadUnits();
+        connectTargets();
     });
     return true;
 }
@@ -212,7 +212,17 @@ void WirelessSetup::doReconnect()
     if (m_stopped)
         return;
     emit log(tr("reconnecting to the head unit"));
-    m_profile->connectKnownHeadUnits();
+    connectTargets();
+}
+
+void WirelessSetup::connectTargets()
+{
+    if (m_target.isEmpty()) {
+        m_profile->connectKnownHeadUnits();
+        return;
+    }
+    emit log(tr("initiating AA RFCOMM to %1 (the car that connected)").arg(m_target));
+    m_profile->connectDevice(m_target);
 }
 
 void WirelessSetup::connectHeadUnit(const QString &devicePath)
