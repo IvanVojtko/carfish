@@ -390,6 +390,13 @@ void PhoneManager::loadContacts()
         return c != 0 ? c < 0 : a.number < b.number;
     });
     qCInfo(lcPhone) << "loaded" << m_all.size() << "contact numbers";
+    // Durable log, once per change (refresh() runs whenever the phone pane opens).
+    static int lastLogged = -1;
+    if (m_all.size() != lastLogged) {
+        lastLogged = m_all.size();
+        emit log(m_all.isEmpty() ? tr("contacts: none available (QtContacts blocked and the helper gave none)")
+                                 : tr("contacts: %1 numbers").arg(m_all.size()));
+    }
 }
 
 // Ask carfish-helper (root) for the contacts it read from the privileged DB.
@@ -405,17 +412,18 @@ void PhoneManager::loadContactsFromHelper()
         qCWarning(lcPhone) << "contacts helper unavailable:" << reply.error().message();
         return;
     }
+    // "name\tnumber\tlabel" (older helpers: "name\tnumber").
     const QStringList entries = reply.value();
     for (const QString &e : entries) {
-        const int tab = e.indexOf(QLatin1Char('\t'));
-        if (tab <= 0)
+        const QStringList f = e.split(QLatin1Char('\t'));
+        if (f.size() < 2 || f.at(0).isEmpty() || f.at(1).isEmpty())
             continue;
-        const QString name = e.left(tab);
-        const QString number = e.mid(tab + 1);
-        if (number.isEmpty())
-            continue;
-        m_all.append(Entry{name, number, QString()});
-        m_nameByNumber.insert(normalise(number), name);
+        const QString l = f.value(2);
+        const QString label = l == QLatin1String("mobile") ? tr("mobile")
+                            : l == QLatin1String("work") ? tr("work")
+                            : l == QLatin1String("home") ? tr("home") : QString();
+        m_all.append(Entry{f.at(0), f.at(1), label});
+        m_nameByNumber.insert(normalise(f.at(1)), f.at(0));
     }
     qCInfo(lcPhone) << "contacts via helper:" << entries.size();
 }
@@ -477,6 +485,11 @@ void PhoneManager::rebuildRecents()
         m_recents.append(m);
     }
     qCInfo(lcPhone) << "recents:" << m_recents.size() << "calls," << named << "named";
+    static QPair<int, int> lastLogged(-1, -1);
+    if (lastLogged != qMakePair(m_recents.size(), named)) {
+        lastLogged = qMakePair(m_recents.size(), named);
+        emit log(tr("recent calls: %1, %2 with a contact name").arg(m_recents.size()).arg(named));
+    }
     emit recentsChanged();
 }
 #else  // CARFISH_DESKTOP — mock data so the car UI renders in the simulator

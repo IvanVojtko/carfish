@@ -1,6 +1,11 @@
 #include "contactshelper.h"
 
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusReply>
 #include <QDebug>
+#include <QSet>
 #include <QDir>
 #include <QFile>
 #include <QSqlDatabase>
@@ -8,6 +13,7 @@
 #include <QSqlQuery>
 
 #include <pwd.h>
+#include <unistd.h>
 
 ContactsHelper::ContactsHelper(QObject *parent)
     : QObject(parent)
@@ -92,13 +98,35 @@ QStringList ContactsHelper::contacts()
             nameParts << QStringLiteral("p.phoneNumber"); // final fallback
             const QString nameExpr = QStringLiteral("coalesce(") + nameParts.join(QStringLiteral(", ")) + QLatin1Char(')');
 
+            // Skip deleted / deactivated contacts, and pick up the number's
+            // type (mobile) and context (home/work) for a label.
+            const QStringList contactCols = colsOf(QStringLiteral("Contacts"));
+            QStringList where{ QStringLiteral("p.phoneNumber IS NOT NULL"), QStringLiteral("p.phoneNumber <> ''") };
+            if (contactCols.contains(QStringLiteral("deleted")))
+                where << QStringLiteral("coalesce(c.deleted,0) = 0");
+            if (contactCols.contains(QStringLiteral("isDeactivated")))
+                where << QStringLiteral("coalesce(c.isDeactivated,0) = 0");
+            const QString subTypes = colsOf(QStringLiteral("PhoneNumbers")).contains(QStringLiteral("subTypes"))
+                    ? QStringLiteral("coalesce(p.subTypes,'')") : QStringLiteral("''");
+            QString contexts = QStringLiteral("''");
+            if (tables.contains(QStringLiteral("Details"))
+                    && colsOf(QStringLiteral("Details")).contains(QStringLiteral("contexts"))) {
+                joins << QStringLiteral("LEFT JOIN Details d ON d.detailId = p.detailId");
+                contexts = QStringLiteral("coalesce(d.contexts,'')");
+            }
+
             QSqlQuery q(db);
-            if (!q.exec(QStringLiteral("SELECT %1 AS nm, p.phoneNumber AS num "
+            if (!q.exec(QStringLiteral("SELECT %1 AS nm, p.phoneNumber AS num, %3 AS st, %4 AS ctx "
                                        "FROM PhoneNumbers p JOIN Contacts c ON c.contactId = p.contactId %2 "
-                                       "WHERE p.phoneNumber IS NOT NULL AND p.phoneNumber <> ''")
-                            .arg(nameExpr, joins.join(QLatin1Char(' '))))) {
+                                       "WHERE %5")
+                            .arg(nameExpr, joins.join(QLatin1Char(' ')), subTypes, contexts,
+                                 where.join(QStringLiteral(" AND "))))) {
                 qWarning() << "carfish-helper: contacts query:" << q.lastError().text();
             } else {
+                // Sailfish keeps each person once per address book plus once in
+                // the merged ("aggregate") address book, so the same name and
+                // number come back two or three times: keep one.
+                QSet<QString> seen;
                 while (q.next()) {
                     QString nm = q.value(0).toString().trimmed();
                     const QString num = q.value(1).toString().trimmed();
@@ -106,7 +134,28 @@ QStringList ContactsHelper::contacts()
                         continue;
                     if (nm.isEmpty())
                         nm = num;
-                    out << nm + QLatin1Char('\t') + num;
+                    QString digits;
+                    for (const QChar c : num)
+                        if (c.isDigit())
+                            digits += c;
+                    if (digits.size() > 9)
+                        digits = digits.right(9);
+                    const QString key = nm.toLower() + QLatin1Char('\n') + (digits.isEmpty() ? num : digits);
+                    if (seen.contains(key))
+                        continue;
+                    seen.insert(key);
+                    // subTypes: ";"-joined QContactPhoneNumber::SubType values
+                    // (Mobile = 1), or names in older schemas; contexts likewise.
+                    const QStringList st = q.value(2).toString().split(QLatin1Char(';'), QString::SkipEmptyParts);
+                    const QString ctx = q.value(3).toString();
+                    QString label;
+                    if (st.contains(QStringLiteral("1")) || st.contains(QStringLiteral("Mobile"), Qt::CaseInsensitive))
+                        label = QStringLiteral("mobile");
+                    else if (ctx.contains(QLatin1String("Work"), Qt::CaseInsensitive) || ctx.split(QLatin1Char(';')).contains(QStringLiteral("1")))
+                        label = QStringLiteral("work");   // QContactDetail::ContextWork = 1
+                    else if (ctx.contains(QLatin1String("Home"), Qt::CaseInsensitive) || ctx.split(QLatin1Char(';')).contains(QStringLiteral("0")))
+                        label = QStringLiteral("home");   // ContextHome = 0
+                    out << nm + QLatin1Char('\t') + num + QLatin1Char('\t') + label;
                     ++count;
                 }
             }
@@ -127,7 +176,32 @@ ContactsAdaptor::ContactsAdaptor(ContactsHelper *helper)
 {
 }
 
+// The executable of the D-Bus caller, via its pid ("" if unknown).
+static QString callerExe(const QDBusConnection &bus, const QString &sender, uint *uid)
+{
+    QDBusConnectionInterface *iface = bus.interface();
+    const QDBusReply<uint> pid = iface->servicePid(sender);
+    const QDBusReply<uint> u = iface->serviceUid(sender);
+    *uid = u.isValid() ? u.value() : uint(-1);
+    if (!pid.isValid())
+        return QString();
+    char buf[512];
+    const QByteArray link = QByteArrayLiteral("/proc/") + QByteArray::number(pid.value()) + QByteArrayLiteral("/exe");
+    const ssize_t n = ::readlink(link.constData(), buf, sizeof buf - 1);
+    return n > 0 ? QString::fromLocal8Bit(buf, int(n)) : QString();
+}
+
 QStringList ContactsAdaptor::GetContacts()
 {
+    if (calledFromDBus()) {
+        uint uid = uint(-1);
+        QString exe = callerExe(connection(), message().service(), &uid);
+        exe.remove(QStringLiteral(" (deleted)")); // the app binary was replaced by an update
+        if (uid != 0 && exe != QLatin1String("/usr/bin/carfish")) {
+            qWarning() << "carfish-helper: contacts refused for" << (exe.isEmpty() ? QStringLiteral("unknown caller") : exe);
+            sendErrorReply(QDBusError::AccessDenied, QStringLiteral("only Carfish may read contacts"));
+            return QStringList();
+        }
+    }
     return m_helper->contacts();
 }
