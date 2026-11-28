@@ -31,9 +31,14 @@ is streamed to the car as H.264 video.
   helper rebuilds the phone's USB gadget as an accessory (`18d1:2d00`, FunctionFS)
   and AAP runs over its bulk endpoints. Older head units (protocol below 1.6) get
   the same handshake as a stock Android phone, and Hyundai/Kia (Mobis) units get
-  one AAP frame per USB transfer, which they require. Optional: start Android
-  Auto as soon as a USB cable is plugged in; a dropped wired session reconnects
-  on its own.
+  one AAP frame per USB transfer, which they require. A dropped wired session
+  reconnects on its own.
+- **Automatic start** — a small user service (`carfish-autostartd`) starts
+  Android Auto when a car connects, even with Carfish closed: wired when a USB
+  cable is plugged into a car, wireless when a paired car connects over
+  Bluetooth (per car: wireless or do nothing). A cable takes over from
+  wireless; when the car disconnects, Android Auto stops and Carfish closes if
+  it was opened for the car.
 - **TCP server** — for testing against a simulator on `:5277`.
 - **AAP** — TLS (phone acts as the TLS server with mutual auth), version/auth
   negotiation, service discovery, per-channel open, ping, teardown; framed
