@@ -27,8 +27,13 @@ is streamed to the car as H.264 video.
 ### Transport & protocol
 - **Wireless** — Bluetooth RFCOMM bring-up (Wi‑Fi Projection Protocol), joins the
   car's Wi‑Fi access point, then AAP over TCP.
-- **USB** — Android Open Accessory (`/dev/usb_accessory`). *(Transport opens but
-  the AAP handshake does not complete yet — see [Gaps](#known-gaps--limitations).)*
+- **USB** — Android Open Accessory. When the car asks for Android Auto, the root
+  helper rebuilds the phone's USB gadget as an accessory (`18d1:2d00`, FunctionFS)
+  and AAP runs over its bulk endpoints. Older head units (protocol below 1.6) get
+  the same handshake as a stock Android phone, and Hyundai/Kia (Mobis) units get
+  one AAP frame per USB transfer, which they require. Optional: start Android
+  Auto as soon as a USB cable is plugged in; a dropped wired session reconnects
+  on its own.
 - **TCP server** — for testing against a simulator on `:5277`.
 - **AAP** — TLS (phone acts as the TLS server with mutual auth), version/auth
   negotiation, service discovery, per-channel open, ping, teardown; framed
@@ -46,33 +51,57 @@ is streamed to the car as H.264 video.
   keys drive playback and voice.
 - **Car dashboard** (`app/carqml/`) — split-screen like Android Auto: a
   navigation rail, a map pane, a now-playing pane, an app grid and a dialer;
-  reflows landscape/portrait; day/night themed.
+  reflows landscape/portrait; day/night themed; left- or right-hand drive;
+  touch-sized controls on small (800×480) screens.
+- **Now playing on the car's own screens** — track, artist, cover art and play
+  state go to the instrument cluster and other displays when the car supports it.
 
 ### Navigation (OpenStreetMap, integrated — no external nav app)
-- Slippy map from OSM tiles with live GPS (QtPositioning / geoclue).
-- **Destination search** via Nominatim and **routing** via OSRM, drawn as a route
-  line with a turn card.
+- Slippy map from OSM tiles with live GPS (QtPositioning / geoclue). Tiles are
+  cached on the phone (up to 300 MB), so the map appears at once and survives
+  patchy coverage.
+- **Destination search** via Nominatim (saved Home/Work and recent places first)
+  and **routing** via OSRM, drawn as a route line with a turn card; rerouting
+  when you leave the route.
+- **Your own servers** — any tile server with `{z}/{x}/{y}` URLs (API key in the
+  URL) and any OSRM-compatible routing server, set on the phone's main screen.
+  Defaults: OpenStreetMap tiles and the public OSRM demo server; FOSSGIS routing
+  (routing.openstreetmap.de) is one tap away.
+- **Live traffic** colouring from TomTom, with your own free API key.
+- **Speed limits** from OpenStreetMap, with country defaults where a road has none.
+- **EV help** — nearby charging stations, a low-battery warning on long trips,
+  charging stops, battery-at-arrival on the cluster.
 - Turn-by-turn pushed to the car's **instrument cluster** over the AAP
-  navigation-status service.
+  navigation-status service (up to 3 steps, lanes, roundabout exits).
 
 ### Media control & telephony
 - **MPRIS** metadata + transport controls for native and Android-App-Support
-  players (e.g. Spotify) — now-playing pane and on-screen / steering-wheel
-  buttons.
-- **Dialer** — recent calls and a keypad using the Sailfish `voicecall` daemon;
-  call audio rides the car's Bluetooth hands-free.
+  players (e.g. Spotify) — now-playing pane, play queue, and on-screen /
+  steering-wheel buttons. You pick which music player opens when Android Auto
+  starts (or none); the car shows whichever player is playing, else that one.
+- **Dialer** — contacts (with search), recent calls with caller names, and a
+  keypad, using the Sailfish `voicecall` daemon; call audio rides the car's
+  Bluetooth hands-free. Calls can show in the car's Android Auto call screen.
+- **Ambient lights** *(experimental)* — Bluetooth LED kits of the "LED LAMP"
+  family (LEDCAR-/LEDBLE-), controlled from the car's Settings screen.
 
-### Networking helper (`carfish-helper`, root)
-A tiny D-Bus system service so the unprivileged app works on **stock** Sailfish
-OS: it drives connman to join the car's Wi‑Fi and **pins the default route to
-cellular** so you keep internet (maps, streaming) while the car's uplink-less AP
-carries only the projection traffic.
+### Root helper (`carfish-helper`)
+A small D-Bus system service so the unprivileged app works on **stock** Sailfish
+OS:
+- drives connman to join the car's Wi‑Fi and **pins the default route to
+  cellular**, so you keep internet (maps, streaming) while the car's
+  uplink-less AP carries only the projection traffic;
+- switches the USB gadget to an Android Auto accessory for wired sessions, and
+  puts the phone's normal USB mode back afterwards;
+- reads the address book, which Sailfish keeps in a database ordinary apps
+  can't open, and hands names and numbers to Carfish only.
 
 ---
 
 ## Status
 
-Verified on a real car (Ford Mustang Mach‑E / SYNC 4.0, wireless) unless noted.
+Verified on real cars (Ford Mustang Mach‑E / SYNC 4.0 wireless; Hyundai i30N,
+Android Auto protocol 1.0, wired) unless noted.
 
 | Area | State |
 |---|---|
@@ -86,8 +115,8 @@ Verified on a real car (Ford Mustang Mach‑E / SYNC 4.0, wireless) unless noted
 | Search (Nominatim) + routing (OSRM) + turn card | ✅ verified via desk preview |
 | Instrument-cluster turn-by-turn | ⚙️ implemented, simulator-verified |
 | Internet kept on cellular while projecting | ✅ working on car |
-| Dialer — recent calls / keypad | ⚙️ recents list works; **names + contacts missing** (see gaps) |
-| USB (AOA) transport | ⚠️ node opens, **AAP handshake incomplete** |
+| Dialer — contacts, caller names, recent calls, keypad | ⚙️ contacts read via the root helper |
+| USB (AOA) transport | ✅ working on car (Hyundai i30N) |
 | Guidance/system audio, H.265 | ❌ not implemented |
 
 ---
@@ -97,16 +126,13 @@ Verified on a real car (Ford Mustang Mach‑E / SYNC 4.0, wireless) unless noted
 - **Certified cars need a Google certificate** that cannot be obtained legally by
   individuals — see [below](#certificates--the-law). Open/developer head units
   and the simulator work with a self-signed cert.
-- **USB / AOA** — the accessory device node opens, but the head unit sends no AAP
-  bytes back; the USB handshake path is unfinished. Wireless is the working path.
-- **Contacts & caller names** — recent calls show as raw numbers and the contact
-  list is empty. Sailfish keeps the real address book in a *privileged* database
-  that an unsandboxed app can't read; a privileged lookup path (via the root
-  helper) is designed but not yet implemented.
 - **Call placement** from the dialer is not yet confirmed on a device (the dial
   path now logs its outcome to `~/carfish.log` for diagnosis).
-- **Routing** uses the public OSRM demo server, which can rate-limit; a dedicated
-  routing host can be configured later.
+- **Routing and tiles** default to free shared servers (OSRM demo, OpenStreetMap)
+  that can be slow or limit heavy use; set your own on the main screen. Routing
+  needs a connection (no offline routing yet).
+- **Guidance and system audio** (spoken turn instructions) are not sent to the
+  car yet.
 - **Location must be enabled** (Settings → Location) for the map to centre and the
   car-position arrow to appear.
 - Large parts work only because of a user-supplied TLS certificate; without one
@@ -171,7 +197,7 @@ developer notes; the short version:
 # Device RPM (aarch64) via the Sailfish OS SDK, shadow build
 mkdir -p build-aarch64 && cd build-aarch64
 ~/SailfishOS/bin/sfdk -c target=SailfishOS-5.1.0.11-aarch64 build ../app
-# -> build-aarch64/RPMS/carfish-0.1.0-1.aarch64.rpm
+# -> build-aarch64/RPMS/carfish-<version>-1.aarch64.rpm
 
 # Headless desktop binary for protocol/media testing (no Silica)
 cmake -S app -B build-host -DDESKTOP_BUILD=ON && make -C build-host -j
@@ -183,9 +209,13 @@ are uploaded as workflow artifacts (and attached to GitHub Releases on tags).
 
 ## Install & run
 
+Download the RPM from [Releases](https://github.com/IvanVojtko/carfish/releases)
+(or build it), then:
+
 ```sh
-# on the phone (as root)
-rpm -U --force carfish-0.1.0-1.aarch64.rpm   # enables carfish-helper.service
+scp carfish-<version>-1.aarch64.rpm defaultuser@<phone-ip>:/home/defaultuser/
+ssh defaultuser@<phone-ip> 'devel-su rpm -U --force /home/defaultuser/carfish-<version>-1.aarch64.rpm'
+# installs and starts carfish-helper.service
 
 # then launch "Carfish", point the cert/key fields at your PEM files, press Start
 ```
@@ -197,7 +227,10 @@ carfish --headless --mode wireless|usb|tcp-server --cert phone-cert.pem --key ph
 carfish --headless --preview     # render the car UI to ~/carfish-preview.png (no car)
 ```
 
-The durable log is at `~/carfish.log`.
+The durable log is at `~/carfish.log` (rotated to `carfish.log.1` at 1 MB). GPS
+positions are replaced by `<location>` in it; set `logLocation=true` in
+`~/.config/carfish/carfish.conf` to keep them. During a session it records
+stats every 10 s, the car's USB events and, if Carfish crashes, a backtrace.
 
 ## Test without a car
 
@@ -224,8 +257,13 @@ ANDROID_AUTO_PROTOCOL.md   protocol notes from analysis
 
 - No Google (or any third-party) key material is bundled or extracted; the app
   uses only certificate/key files you provide.
-- The root helper's scope is limited to connman Wi‑Fi join + routing; it exposes
-  no general privilege.
+- The root helper does three fixed jobs (car Wi‑Fi + routing, the USB gadget
+  switch, reading contacts) and exposes no general privilege. Contacts go only
+  to the Carfish executable: the helper checks the caller and refuses anyone
+  else.
+- Map tiles, search, speed limits and routing go to the servers you configure
+  (OpenStreetMap, Nominatim and OSRM by default), and live traffic to TomTom
+  only if you add a key.
 - The dialer only places/tracks calls through the system voicecall daemon; call
   audio is carried by the car's Bluetooth hands-free, not by Carfish.
 
