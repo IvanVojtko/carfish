@@ -93,6 +93,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
             setTrafficEnabled(m_screen->trafficEnabled());
     });
     m_screen->setMapHeadingUp(mapHeadingUp());
+    syncMapServers();
     // Car Settings screen: day/night theme and driving side, saved as changed.
     m_screen->setThemeMode(m_settings.value(QStringLiteral("themeMode"), QStringLiteral("auto")).toString());
     m_screen->setRightHandDrive(m_settings.value(QStringLiteral("rightHandDrive"), false).toBool());
@@ -367,6 +368,62 @@ void Controller::setTrafficEnabled(bool on)
     if (m_screen)
         m_screen->setTrafficEnabled(on);
     emit trafficEnabledChanged();
+}
+
+static const QString kDefaultTileUrl = QStringLiteral("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+static const QString kDefaultRoutingUrl = QStringLiteral("https://router.project-osrm.org");
+
+QString Controller::tileUrl() const
+{
+    return m_settings.value(QStringLiteral("tileUrl")).toString();
+}
+
+void Controller::setTileUrl(const QString &url)
+{
+    const QString u = url.trimmed();
+    if (u == tileUrl())
+        return;
+    m_settings.setValue(QStringLiteral("tileUrl"), u);
+    syncMapServers();
+    emit tileUrlChanged();
+}
+
+QString Controller::routingUrl() const
+{
+    return m_settings.value(QStringLiteral("routingUrl")).toString();
+}
+
+void Controller::setRoutingUrl(const QString &url)
+{
+    const QString u = url.trimmed();
+    if (u == routingUrl())
+        return;
+    m_settings.setValue(QStringLiteral("routingUrl"), u);
+    syncMapServers();
+    emit routingUrlChanged();
+}
+
+bool Controller::validTileUrl(const QString &url)
+{
+    const QString u = url.trimmed();
+    return (u.startsWith(QLatin1String("https://")) || u.startsWith(QLatin1String("http://")))
+        && u.contains(QLatin1String("{z}")) && u.contains(QLatin1String("{x}"))
+        && u.contains(QLatin1String("{y}"));
+}
+
+// What the car map uses: the user's servers when set (and, for tiles, usable),
+// else the defaults. The tile template also tells the network layer which
+// requests are base-map tiles, so a custom provider's tiles are cached too.
+void Controller::syncMapServers()
+{
+    const QString tiles = validTileUrl(tileUrl()) ? tileUrl().trimmed() : kDefaultTileUrl;
+    const QString route = routingUrl().trimmed();
+    const bool routeOk = route.startsWith(QLatin1String("https://")) || route.startsWith(QLatin1String("http://"));
+    UaNetworkAccessManager::setTileTemplate(tiles);
+    if (m_screen) {
+        m_screen->setTileUrl(tiles);
+        m_screen->setRoutingUrl(routeOk ? route : kDefaultRoutingUrl);
+    }
 }
 
 double Controller::batteryCapacityKwh() const

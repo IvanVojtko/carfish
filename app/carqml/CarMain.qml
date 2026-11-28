@@ -28,6 +28,8 @@ Rectangle {
                               ? previewSearchText : "Main Street 12"
             searchPreview.start()
         }
+        if (typeof previewRoute !== "undefined" && previewRoute)
+            routePreview.start()
         if (typeof previewNav !== "undefined" && previewNav === "1") {
             root.mapExpanded = true; navPreview.start()
         }
@@ -46,6 +48,17 @@ Rectangle {
     Timer {
         id: hdgPreview; interval: 700
         onTriggered: if (root.navMap) { root.navMap._dispHeading = 40; carScreen.mapHeadingUp = true; root.navMap.speedKmh = 48 }
+    }
+    // Preview-only: fetch a real route (PREVIEW_ROUTE=lat,lon;lat,lon) through
+    // the configured routing server.
+    Timer {
+        id: routePreview; interval: 700
+        onTriggered: if (root.navMap) {
+            var p = previewRoute.split(";"), a = p[0].split(","), b = p[1].split(",")
+            root.mapExpanded = true
+            root.navMap._requestRoute({ latitude: +a[0], longitude: +a[1] },
+                                      { latitude: +b[0], longitude: +b[1] }, -1)
+        }
     }
     // Preview-only: open the charger list (live Overpass query) once the map loads.
     Timer {

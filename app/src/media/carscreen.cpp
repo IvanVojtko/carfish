@@ -179,6 +179,22 @@ void CarScreen::setTrafficEnabled(bool on)
     emit trafficEnabledChanged();
 }
 
+void CarScreen::setTileUrl(const QString &url)
+{
+    if (m_tileUrl == url)
+        return;
+    m_tileUrl = url;
+    emit tileUrlChanged();
+}
+
+void CarScreen::setRoutingUrl(const QString &url)
+{
+    if (m_routingUrl == url)
+        return;
+    m_routingUrl = url;
+    emit routingUrlChanged();
+}
+
 static QVariantMap placeEntry(const QString &label, double lat, double lon)
 {
     QVariantMap m;

@@ -23,7 +23,9 @@ Item {
             _rLat = last.x; _rLon = last.y
             zoom = drivingZoom
         }
-        mlog("TileMap loaded; host=" + tileHost + " tiles=" + _tiles.length
+        mlog("TileMap loaded; tiles from " + (tileUrl.match(/^[a-z]+:\/\/[^\/?]+/) || ["?"])[0]
+             + ", routing via " + (routingUrl.match(/^[a-z]+:\/\/[^\/?]+/) || ["?"])[0]
+             + " tiles=" + _tiles.length
              + (last && (last.x !== 0 || last.y !== 0) ? " (from last position)" : ""))
     }
     property real _fixSavedAt: 0   // when lastFix was last stored (ms)
@@ -48,8 +50,30 @@ Item {
     property int drivingZoom: 17
     readonly property int tileSize: 256
     property bool night: (typeof carScreen !== "undefined" && carScreen) ? carScreen.nightMode : false
-    property string tileHost: (typeof osmTileHost !== "undefined" && osmTileHost)
-                              ? osmTileHost : "https://tile.openstreetmap.org/"
+    // Tile URL template ({z}/{x}/{y}, optional {s}) from the phone settings;
+    // osmTileHost (a "https://host/" prefix) overrides it for offline testing.
+    property string tileUrl: (typeof osmTileHost !== "undefined" && osmTileHost)
+                             ? osmTileHost + "{z}/{x}/{y}.png"
+                             : (typeof carScreen !== "undefined" && carScreen && carScreen.tileUrl)
+                               ? carScreen.tileUrl : "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    // OSRM-compatible routing server: "https://host[/prefix][/route/v1/<profile>][?key=...]".
+    property string routingUrl: (typeof carScreen !== "undefined" && carScreen && carScreen.routingUrl)
+                                ? carScreen.routingUrl : "https://router.project-osrm.org"
+    function tileSrc(z, x, y) {
+        return tileUrl.split("{z}").join(z).split("{x}").join(x).split("{y}").join(y)
+                      .split("{s}").join("abc".charAt((x + y) % 3))
+    }
+    // A route request URL: the server's own query (an API key) is kept and our
+    // parameters are added; a pasted ".../route/v1/<profile>" keeps its profile.
+    function routeUrl(coords, params) {
+        var base = routingUrl, query = "", profile = "driving"
+        var q = base.indexOf("?")
+        if (q >= 0) { query = base.substring(q + 1); base = base.substring(0, q) }
+        base = base.replace(/\/+$/, "")
+        var m = base.match(/\/route\/v1\/([^\/]+)$/)
+        if (m) { profile = m[1]; base = base.substring(0, base.length - m[0].length) }
+        return base + "/route/v1/" + profile + "/" + coords + "?" + params + (query ? "&" + query : "")
+    }
     property bool follow: true   // keep the view centred on GPS
 
     // Orientation: false = north-up (fixed), true = heading-up (the map rotates
@@ -468,11 +492,11 @@ Item {
     // routing us to the original route instead of the shortest path from here.
     function _requestRoute(from, coord, bearing) {
         var useBearing = (bearing !== undefined && bearing >= 0)
-        var url = "https://router.project-osrm.org/route/v1/driving/"
-                + from.longitude + "," + from.latitude + ";" + coord.longitude + "," + coord.latitude
-                + "?overview=full&geometries=geojson&steps=true&continue_straight=false"
+        var params = "overview=full&geometries=geojson&steps=true&continue_straight=false"
         if (useBearing)
-            url += "&bearings=" + Math.round(bearing) + ",90;" // start heading ±90°, destination free
+            params += "&bearings=" + Math.round(bearing) + ",90;" // start heading ±90°, destination free
+        var url = routeUrl(from.longitude + "," + from.latitude + ";" + coord.longitude + "," + coord.latitude,
+                           params)
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
@@ -799,7 +823,7 @@ Item {
                 if (ty < 0 || ty >= n) continue          // no wrap in Y
                 var wx = ((tx % n) + n) % n               // wrap X around the globe
                 out.push({ sx: tx * ts - ox, sy: ty * ts - oy, z: z, x: wx, y: ty,
-                           url: tileHost + z + "/" + wx + "/" + ty + ".png" })
+                           url: tileSrc(z, wx, ty) })
             }
         }
         return out

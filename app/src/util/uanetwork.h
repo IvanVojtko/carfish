@@ -7,6 +7,8 @@
 #include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QMutex>
+#include <QRegularExpression>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QStandardPaths>
 #include <QThread>
@@ -38,14 +40,39 @@ public:
         setCache(cache);
     }
 
-    // Base-map tiles: ".../z/x/y.png" from a tile server, not the traffic overlay.
+    // The base-map tile URL template in use ({z}/{x}/{y}, optional {s} and
+    // other {...} fields), so tiles from any provider are recognised.
+    static void setTileTemplate(const QString &tmpl)
+    {
+        QString re = QRegularExpression::escape(tmpl);
+        re.replace(QLatin1String("\\{z\\}"), QLatin1String("\\d+"));
+        re.replace(QLatin1String("\\{x\\}"), QLatin1String("\\d+"));
+        re.replace(QLatin1String("\\{y\\}"), QLatin1String("\\d+"));
+        re.replace(QLatin1String("\\{s\\}"), QLatin1String("[a-z0-9]+"));
+        re.replace(QRegularExpression(QStringLiteral("\\\\\\{[a-z0-9_-]*\\\\\\}")), QLatin1String("[^/?&]*"));
+        QMutexLocker lock(&tileMutex());
+        tileRegex() = QRegularExpression(QLatin1Char('^') + re + QLatin1Char('$'));
+    }
+
+    // Base-map tiles: the configured template, or ".../z/x/y.png" from a host
+    // named like a tile server; never the traffic overlay.
     static bool isMapTile(const QUrl &url)
     {
+        {
+            QMutexLocker lock(&tileMutex());
+            if (tileRegex().isValid() && !tileRegex().pattern().isEmpty()
+                    && tileRegex().match(url.toString()).hasMatch())
+                return true;
+        }
         const QString host = url.host();
         return url.path().endsWith(QLatin1String(".png"))
             && host.contains(QLatin1String("tile"))
             && !host.contains(QLatin1String("tomtom"));
     }
+
+private:
+    static QMutex &tileMutex() { static QMutex m; return m; }
+    static QRegularExpression &tileRegex() { static QRegularExpression r; return r; }
 
 protected:
     QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
@@ -54,7 +81,7 @@ protected:
         QNetworkRequest req(request);
         if (req.header(QNetworkRequest::UserAgentHeader).toString().isEmpty())
             req.setHeader(QNetworkRequest::UserAgentHeader,
-                          QStringLiteral("Carfish/0.3 (SailfishOS Android Auto; personal use)"));
+                          QStringLiteral("Carfish/0.4 (SailfishOS Android Auto; personal use)"));
         if (op == GetOperation && isMapTile(req.url())) {
             req.setAttribute(QNetworkRequest::CacheSaveControlAttribute, true);
             const QNetworkCacheMetaData meta = cache()->metaData(req.url());

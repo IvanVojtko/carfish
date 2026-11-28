@@ -46,6 +46,11 @@ class Controller : public QObject
     Q_PROPERTY(bool usbAutoStart READ usbAutoStart WRITE setUsbAutoStart NOTIFY usbAutoStartChanged)
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
+    // Map tiles and routing server; "" = the defaults (OpenStreetMap tiles,
+    // the public OSRM demo server). tileUrl is a template with {z} {x} {y}
+    // (and optionally {s}); an API key goes in the URL.
+    Q_PROPERTY(QString tileUrl READ tileUrl WRITE setTileUrl NOTIFY tileUrlChanged)
+    Q_PROPERTY(QString routingUrl READ routingUrl WRITE setRoutingUrl NOTIFY routingUrlChanged)
     Q_PROPERTY(double batteryCapacityKwh READ batteryCapacityKwh WRITE setBatteryCapacityKwh NOTIFY batteryCapacityKwhChanged)
 public:
     enum Mode { Wireless = 0, Usb = 1, TcpServer = 2 };
@@ -82,6 +87,12 @@ public:
     void setTrafficKey(const QString &key);
     bool trafficEnabled() const;
     void setTrafficEnabled(bool on);
+    QString tileUrl() const;
+    void setTileUrl(const QString &url);
+    QString routingUrl() const;
+    void setRoutingUrl(const QString &url);
+    // A tile URL the map can use: has {z}, {x} and {y}.
+    Q_INVOKABLE static bool validTileUrl(const QString &url);
     // Map orientation chosen with the car map's compass button (false = north-up,
     // true = heading-up); persisted so it survives restarts like the traffic toggle.
     bool mapHeadingUp() const;
@@ -122,6 +133,8 @@ signals:
     void usbAutoStartChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
+    void tileUrlChanged();
+    void routingUrlChanged();
     void batteryCapacityKwhChanged();
 
 public:
@@ -133,7 +146,8 @@ private slots:
 
 private:
     void syncUsbAutoStartUnit();
-    void syncPreferredPlayer();           // tell MPRIS which player the user chose
+    void syncPreferredPlayer();
+    void syncMapServers();                 // effective tile/routing URLs to the car map           // tell MPRIS which player the user chose
     void setState(const QString &state);
     void scrubOldLog();
     void startSession(Transport *transport);

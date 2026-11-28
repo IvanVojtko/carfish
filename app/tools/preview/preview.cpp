@@ -17,6 +17,7 @@
 #include <QQuickView>
 #include <QTimer>
 #include <QUrl>
+#include <cstdio>
 
 class PreviewScreen : public QObject
 {
@@ -27,6 +28,9 @@ class PreviewScreen : public QObject
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
     Q_PROPERTY(bool mapHeadingUp READ mapHeadingUp WRITE setMapHeadingUp NOTIFY mapHeadingUpChanged)
+    // PREVIEW_TILE_URL / PREVIEW_ROUTING_URL: the phone settings' map servers.
+    Q_PROPERTY(QString tileUrl READ tileUrl CONSTANT)
+    Q_PROPERTY(QString routingUrl READ routingUrl CONSTANT)
     Q_PROPERTY(QVariantMap places READ places NOTIFY placesChanged)
     Q_PROPERTY(QVariantList recentPlaces READ recentPlaces NOTIFY placesChanged)
     Q_PROPERTY(int evLevel READ evLevel NOTIFY energyChanged)
@@ -119,7 +123,11 @@ public:
                  << entry(QStringLiteral("IONITY Kehä III, Kehä III, Vantaa, Finland"), 60.2950, 24.8500);
         emit placesChanged();
     }
-    Q_INVOKABLE void log(const QString &) {}
+    // PREVIEW_LOG=1 prints the car QML's diagnostics (map: route ready, ...).
+    Q_INVOKABLE void log(const QString &line)
+    { if (qEnvironmentVariableIsSet("PREVIEW_LOG")) fprintf(stderr, "%s\n", qPrintable(line)); }
+    QString tileUrl() const { return QString::fromLocal8Bit(qgetenv("PREVIEW_TILE_URL")); }
+    QString routingUrl() const { return QString::fromLocal8Bit(qgetenv("PREVIEW_ROUTING_URL")); }
     int evLevel() const { return m_evLevel; }
     int evRange() const { return m_evRange; }
     bool evElectric() const { return m_evElectric; }
@@ -248,6 +256,8 @@ int main(int argc, char **argv)
     // Stamp a User-Agent on QML network requests so OSM serves real tiles in the
     // preview too (same as the app's Controller does on the device).
     view.engine()->setNetworkAccessManagerFactory(new UaNetworkAccessManagerFactory);
+    if (!screen.tileUrl().isEmpty())
+        UaNetworkAccessManager::setTileTemplate(screen.tileUrl());
     // PREVIEW_TRAFFIC_KEY makes the traffic toggle button appear (a real key also
     // fetches live TomTom tiles).
     screen.setTrafficKey(QString::fromLocal8Bit(qgetenv("PREVIEW_TRAFFIC_KEY")));
@@ -294,6 +304,9 @@ int main(int argc, char **argv)
     // PREVIEW_CENTER=lat,lon moves the map there before the search preview runs.
     view.rootContext()->setContextProperty(QStringLiteral("previewCenter"),
                                            QString::fromLocal8Bit(qgetenv("PREVIEW_CENTER")));
+    // PREVIEW_ROUTE=lat,lon;lat,lon fetches a real route between the two points.
+    view.rootContext()->setContextProperty(QStringLiteral("previewRoute"),
+                                           QString::fromLocal8Bit(qgetenv("PREVIEW_ROUTE")));
     // PREVIEW_NAV=1 runs the no-input nav self-test (shows the turn + arrival bars).
     view.rootContext()->setContextProperty(QStringLiteral("previewNav"),
                                            QString::fromLocal8Bit(qgetenv("PREVIEW_NAV")));

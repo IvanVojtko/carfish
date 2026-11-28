@@ -84,6 +84,80 @@ Page {
                 text: controller.certStatus
             }
 
+            SectionHeader { text: qsTr("Maps and routing") }
+
+            ComboBox {
+                id: tileBox
+                property bool custom: controller.tileUrl !== ""
+                label: qsTr("Map tiles")
+                currentIndex: custom ? 1 : 0
+                menu: ContextMenu {
+                    MenuItem {
+                        text: qsTr("OpenStreetMap")
+                        onClicked: { tileBox.custom = false; controller.tileUrl = "" }
+                    }
+                    MenuItem {
+                        text: qsTr("Custom tile server")
+                        onClicked: tileBox.custom = true
+                    }
+                }
+            }
+
+            TextField {
+                width: parent.width
+                visible: tileBox.custom
+                label: text !== "" && !controller.validTileUrl(text)
+                       ? qsTr("Needs https://, {z}, {x} and {y}; OpenStreetMap is used meanwhile")
+                       : qsTr("Tile URL ({z}/{x}/{y}, API key in the URL)")
+                placeholderText: "https://tile.example.com/{z}/{x}/{y}.png?apikey=…"
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                text: controller.tileUrl
+                onTextChanged: controller.tileUrl = text
+            }
+
+            ComboBox {
+                id: routeBox
+                readonly property string fossgis: "https://routing.openstreetmap.de/routed-car"
+                property bool custom: controller.routingUrl !== "" && controller.routingUrl !== fossgis
+                label: qsTr("Routing")
+                currentIndex: custom ? 2 : controller.routingUrl === fossgis ? 1 : 0
+                menu: ContextMenu {
+                    MenuItem {
+                        text: qsTr("OSRM demo server")
+                        onClicked: { routeBox.custom = false; controller.routingUrl = "" }
+                    }
+                    MenuItem {
+                        text: qsTr("FOSSGIS (routing.openstreetmap.de)")
+                        onClicked: { routeBox.custom = false; controller.routingUrl = routeBox.fossgis }
+                    }
+                    MenuItem {
+                        text: qsTr("Custom OSRM server")
+                        onClicked: routeBox.custom = true
+                    }
+                }
+            }
+
+            TextField {
+                width: parent.width
+                visible: routeBox.custom
+                label: qsTr("OSRM server URL")
+                placeholderText: "https://osrm.example.com"
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                text: routeBox.custom ? controller.routingUrl : ""
+                onTextChanged: if (routeBox.custom) controller.routingUrl = text
+            }
+
+            Label {
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeExtraSmall
+                color: Theme.secondaryColor
+                text: qsTr("The defaults are free, shared servers that can be slow or limit "
+                           + "heavy use. Any OSRM-compatible routing server works, and any "
+                           + "tile server with {z}/{x}/{y} URLs (put the API key in the URL).")
+            }
+
             SectionHeader { text: qsTr("Live traffic") }
 
             TextField {

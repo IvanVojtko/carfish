@@ -38,6 +38,10 @@ class CarScreen : public QObject
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
+    // Map tile URL template ({z}/{x}/{y}, optional {s}) and OSRM routing server,
+    // from the phone settings; always valid (the defaults when unset).
+    Q_PROPERTY(QString tileUrl READ tileUrl NOTIFY tileUrlChanged)
+    Q_PROPERTY(QString routingUrl READ routingUrl NOTIFY routingUrlChanged)
     // Map orientation (false = north-up, true = heading-up), toggled by the compass
     // button on the car map and persisted by the Controller.
     Q_PROPERTY(bool mapHeadingUp READ mapHeadingUp WRITE setMapHeadingUp NOTIFY mapHeadingUpChanged)
@@ -76,6 +80,10 @@ public:
     void setTrafficKey(const QString &key);
     bool trafficEnabled() const { return m_trafficEnabled; }
     void setTrafficEnabled(bool on);
+    QString tileUrl() const { return m_tileUrl; }
+    void setTileUrl(const QString &url);
+    QString routingUrl() const { return m_routingUrl; }
+    void setRoutingUrl(const QString &url);
     bool mapHeadingUp() const { return m_mapHeadingUp; }
     void setMapHeadingUp(bool on);
     QPointF lastFix() const { return m_lastFix; }
@@ -124,6 +132,8 @@ signals:
     void rightHandDriveChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
+    void tileUrlChanged();
+    void routingUrlChanged();
     void mapHeadingUpChanged();
     void lastFixChanged();
     void placesChanged();
@@ -147,6 +157,8 @@ private:
     bool m_rightHandDrive = false;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
+    QString m_tileUrl;
+    QString m_routingUrl;
     bool m_mapHeadingUp = false;
     QPointF m_lastFix;
     double m_evCapacityKwh = 0;
