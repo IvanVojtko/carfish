@@ -1,8 +1,10 @@
 # Carfish (draft)
 
 Android Auto phone-side implementation for SailfishOS 5.x. It projects a QML
-car UI to an Android Auto head unit. Protocol notes are in
-[`../ANDROID_AUTO_PROTOCOL.md`](../ANDROID_AUTO_PROTOCOL.md).
+car UI to an Android Auto head unit. The protocol, the USB and wireless
+transports and the root helper's USB/WiFi parts come from
+[carfish-lib](https://github.com/IvanVojtko/carfish-lib) (`external/carfish-lib`,
+or a checkout next to this repository); its `docs/` are the protocol notes.
 
 ## Build
 
@@ -39,7 +41,7 @@ system libraries that can't be fixed from the app SDK.
 
 * UI: start "Carfish" and choose the connection type from the pull-down menu.
   * Wireless: the car must already be paired, with HFP connected.
-  * USB: see `config/` and §8.5 of the notes.
+  * USB: see `config/` and carfish-lib's `docs/transport-usb.md`.
   * TCP server: listens on :5277, for testing.
 * Headless, over SSH or on a desktop:
 
@@ -69,11 +71,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=carfish" \
 ```
 
 Certified head units only accept a phone certificate issued under Google's
-"Google Automotive Link" root (see §5 of the notes).
+"Google Automotive Link" root (see carfish-lib's `docs/security.md`).
 
 ## Test without a car
 
-`tools/fake_hu.py` plays the head-unit side over TCP. It:
+carfish-lib's `tools/fake_hu.py` plays the head-unit side over TCP. It:
 * runs the version exchange, TLS client, auth and discovery for a video sink, touch input and sensors;
 * records the H.264 stream;
 * taps the centre of the screen (a ripple shows where) and switches night mode on.
@@ -81,7 +83,7 @@ Certified head units only accept a phone certificate issued under Google's
 ```sh
 build-host/carfish --headless --mode tcp-server --cert c.pem --key k.pem \
     --car-qml app/carqml/CarMain.qml &
-python3 app/tools/fake_hu.py --port 5277 --out stream.h264
+python3 ../carfish-lib/tools/fake_hu.py --port 5277 --out stream.h264
 ffmpeg -i stream.h264 frame%03d.png
 ```
 
@@ -93,7 +95,7 @@ To run against the emulator or a phone, forward the port with
 
 ### Interactive head-unit simulator (no car needed)
 
-`tools/hu_sim.py` is a *windowed* head unit: it shows the projected car UI live,
+carfish-lib's `tools/hu_sim.py` is a *windowed* head unit: it shows the projected car UI live,
 lets you **click/drag to send touch**, and **plays the media audio** the phone
 streams. It advertises a video sink (with margins), a media-audio sink, touch
 input, sensors and a microphone — so it reproduces real-car behaviour (touch
@@ -111,7 +113,7 @@ Presets: `ford` (1920x1080, margins 878x0 — the default), `wide` (1280x720),
 hear it come back through the simulator (the app captures the default sink
 monitor). To drive a **real phone** instead of the desktop build, run the app on
 the phone in TCP-server mode and point the simulator at it:
-`python3 app/tools/hu_sim.py --host <phone-ip>`.
+`python3 ../carfish-lib/tools/hu_sim.py --host <phone-ip>`.
 
 Needs `python3-opencv`, `ffmpeg`/`ffplay`, `protoc` + `python-protobuf`.
 

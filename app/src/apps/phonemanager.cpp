@@ -285,6 +285,27 @@ void PhoneManager::onCallDurationChanged()
     emit callChanged();
 }
 
+#ifndef CARFISH_DESKTOP
+// voicecall-manager lists calls by handler id, not by object path; each call's
+// object lives at /calls/<id> (the manager also exports /calls/active). Passing the bare id as a path made Qt 5.6 hand
+// libdbus an invalid object path, which aborts the whole app (seen while
+// dialling from the car). Returns "" when no valid path can be made.
+static QString callObjectPath(const QString &id)
+{
+    const QString path = id.startsWith(QLatin1Char('/')) ? id : QStringLiteral("/calls/") + id;
+    if (path.size() < 2 || path.endsWith(QLatin1Char('/')) || path.contains(QLatin1String("//")))
+        return QString();
+    for (const QChar c : path) {
+        const ushort u = c.unicode();
+        const bool ok = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9')
+                || u == '_' || u == '/';
+        if (!ok)
+            return QString();
+    }
+    return path;
+}
+#endif
+
 void PhoneManager::trackActiveCall()
 {
 #ifndef CARFISH_DESKTOP
@@ -295,9 +316,15 @@ void PhoneManager::trackActiveCall()
         clearCall();
         return;
     }
-    QString path = m_mgr->property("activeVoiceCall").toString();
-    if (path.isEmpty() || !calls.contains(path))
-        path = calls.first();
+    QString id = m_mgr->property("activeVoiceCall").toString();
+    if (id.isEmpty() || !calls.contains(id))
+        id = calls.first();
+    const QString path = callObjectPath(id);
+    if (path.isEmpty()) {
+        qCWarning(lcPhone) << "ignoring call with an unusable handler id" << id;
+        clearCall();
+        return;
+    }
     if (path == m_callPath && m_call)
         return; // already bound to this handler
 

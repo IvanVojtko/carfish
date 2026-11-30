@@ -12,8 +12,6 @@ find_package(Qt5 COMPONENTS Core Network DBus Qml Gui Quick Sql REQUIRED)
 
 include(FindPkgConfig)
 set(DEP_MODULES
-    openssl
-    protobuf-lite
     gstreamer-1.0
     gstreamer-app-1.0
     gstreamer-video-1.0
@@ -36,7 +34,32 @@ if(NOT DESKTOP_BUILD)
     set(PHONE_LINK PkgConfig::PHONE)
 endif()
 
-find_program(PROTOC protoc REQUIRED)
+# carfish-lib: the Android Auto protocol and the USB / wireless transports,
+# shared with other phone-side projects (https://github.com/IvanVojtko/carfish-lib).
+# Found as a git submodule (external/carfish-lib), else as a checkout next to
+# this repository (../carfish-lib), else as an installed CMake package.
+set(CARFISH_LIB_DIR "" CACHE PATH "carfish-lib source checkout (empty = look for it)")
+if(NOT CARFISH_LIB_DIR)
+    foreach(dir ${CMAKE_SOURCE_DIR}/external/carfish-lib ${CMAKE_SOURCE_DIR}/../../carfish-lib)
+        if(EXISTS ${dir}/CMakeLists.txt)
+            get_filename_component(CARFISH_LIB_DIR ${dir} ABSOLUTE)
+            break()
+        endif()
+    endforeach()
+endif()
+# The root-side part (USB gadget switch, connman WiFi) is for carfish-helper,
+# which is built for the device only.
+if(DESKTOP_BUILD)
+    set(CARFISHLIB_SYSTEM OFF)
+else()
+    set(CARFISHLIB_SYSTEM ON)
+endif()
+if(CARFISH_LIB_DIR)
+    message(STATUS "carfish-lib: ${CARFISH_LIB_DIR}")
+    add_subdirectory(${CARFISH_LIB_DIR} ${CMAKE_BINARY_DIR}/carfish-lib EXCLUDE_FROM_ALL)
+else()
+    find_package(CarfishLib 0.1 REQUIRED)
+endif()
 
 # Bundled openh264 (Constrained Baseline H.264 encoder). We ship it inside the
 # package so the app needs no system H.264 encoder on the device (the MediaTek
@@ -74,54 +97,25 @@ endif()
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-# Generate protobuf-lite sources
-set(PROTO_FILES
-    ${CMAKE_SOURCE_DIR}/proto/aap.proto
-    ${CMAKE_SOURCE_DIR}/proto/wireless.proto
-)
-set(PROTO_GEN_DIR ${CMAKE_BINARY_DIR}/proto-gen)
-file(MAKE_DIRECTORY ${PROTO_GEN_DIR})
-set(PROTO_SRCS)
-foreach(proto ${PROTO_FILES})
-    get_filename_component(name ${proto} NAME_WE)
-    list(APPEND PROTO_SRCS ${PROTO_GEN_DIR}/${name}.pb.cc)
-    add_custom_command(
-        OUTPUT ${PROTO_GEN_DIR}/${name}.pb.cc ${PROTO_GEN_DIR}/${name}.pb.h
-        COMMAND ${PROTOC} --cpp_out=${PROTO_GEN_DIR} -I ${CMAKE_SOURCE_DIR}/proto ${proto}
-        DEPENDS ${proto}
-        COMMENT "protoc ${name}.proto")
-endforeach()
-
 add_executable(carfish
     src/main.cpp
     src/controller.cpp
     src/apps/appregistry.cpp
     src/apps/mpriscontroller.cpp
     src/apps/phonemanager.cpp
-    src/aap/framer.cpp
-    src/aap/cryptor.cpp
-    src/aap/session.cpp
-    src/transport/transport.h
-    src/transport/tcptransport.cpp
-    src/transport/usbffstransport.cpp
-    src/transport/usbhelperclient.cpp
-    src/wireless/bluezprofile.cpp
-    src/wireless/wifijoiner.cpp
-    src/wireless/wirelesssetup.cpp
     src/media/videosource.cpp
+    src/media/carvideostream.cpp
     src/media/audiosource.cpp
+    src/media/mainvolume.cpp
     src/media/micreceiver.cpp
     src/media/carscreen.cpp
     src/media/navbridge.cpp
     src/led/ledcontroller.cpp
-    src/util/credentials.cpp
-    ${PROTO_SRCS}
 )
 target_compile_definitions(carfish PRIVATE
     $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:QT_QML_DEBUG>
 )
 target_include_directories(carfish PRIVATE
-    ${PROTO_GEN_DIR}
     ${CMAKE_SOURCE_DIR}/src
     ${OPENH264_INCLUDE}
     ${SAILFISH_INCLUDE_DIRS}
@@ -130,6 +124,7 @@ if(NOT DESKTOP_BUILD)
     add_dependencies(carfish openh264_build)
 endif()
 target_link_libraries(carfish
+    carfish::lib
     Qt5::Quick
     Qt5::Network
     Qt5::DBus
@@ -155,7 +150,7 @@ endif()
 # (Bluetooth or USB). Built for the host too, for testing on a private bus.
 add_executable(carfish-autostartd daemon/autostartd.cpp)
 target_include_directories(carfish-autostartd PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(carfish-autostartd Qt5::Core Qt5::DBus)
+target_link_libraries(carfish-autostartd carfish::headers Qt5::Core Qt5::DBus)
 install(TARGETS carfish-autostartd RUNTIME DESTINATION bin)
 
 # Device-only: the privileged system helper. It runs as root (via systemd) and
@@ -164,10 +159,8 @@ install(TARGETS carfish-autostartd RUNTIME DESTINATION bin)
 if(NOT DESKTOP_BUILD)
     add_executable(carfish-helper
         helper/helpermain.cpp
-        helper/wifihelper.cpp
-        helper/usbgadget.cpp
         helper/contactshelper.cpp)
-    target_link_libraries(carfish-helper Qt5::Core Qt5::DBus Qt5::Sql)
+    target_link_libraries(carfish-helper carfish::system Qt5::Core Qt5::DBus Qt5::Sql)
     install(TARGETS carfish-helper RUNTIME DESTINATION bin)
 endif()
 
@@ -184,7 +177,6 @@ add_custom_target(distfiles
     SOURCES
         carfish.desktop
         rpm/carfish.spec
-        ${PROTO_FILES}
 )
 
 file(WRITE "${CMAKE_BINARY_DIR}/QtCreatorDeployment.txt"

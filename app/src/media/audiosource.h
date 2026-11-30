@@ -8,19 +8,32 @@
 #include <QString>
 #include <QTimer>
 
+#include "mainvolume.h"
+
+#include <carfish/streams.h>
+
 typedef struct _GstElement GstElement;
 typedef struct _GstAppSink GstAppSink;
 class QProcess;
 
 // Captures PCM from a PulseAudio monitor source and hands out fixed size
 // chunks for one AAP audio channel (media: 48 kHz stereo, guidance/system:
-// 16 kHz mono, all S16LE).
-class AudioSource : public QObject
+// 16 kHz mono, all S16LE). The media audio stream of a carfish::Session.
+class AudioSource : public carfish::AudioStream
 {
     Q_OBJECT
 public:
     explicit AudioSource(QObject *parent = nullptr);
     ~AudioSource() override;
+
+    // carfish::AudioStream: captures the device set with setDevice()
+    // (default "@DEFAULT_MONITOR@", the loopback mode described below).
+    void setDevice(const QString &device) { m_requestedDevice = device; }
+    bool start(int sampleRate, int channels, QString *error) override
+    {
+        return start(m_requestedDevice, sampleRate, channels, error);
+    }
+    QString describe() const override { return m_device; }
 
     // device: PulseAudio source name, e.g. "sink.primary.monitor". The token
     // "@DEFAULT_MONITOR@" (or an empty string) selects "loopback" mode
@@ -31,14 +44,14 @@ public:
     // silent, and — crucially — catches music the user starts AFTER the car
     // session is already up, because new streams are re-adopted on every tick.
     bool start(const QString &device, int sampleRate, int channels, QString *error);
-    void stop();
+    void stop() override;
     bool isRunning() const { return m_pipeline != nullptr; }
     // The source actually captured (after resolving "@DEFAULT_MONITOR@").
     QString resolvedDevice() const { return m_device; }
 
 signals:
-    void pcm(const QByteArray &data, quint64 timestampUs);
     // Emitted when the followed capture moves to a different sink monitor.
+    // (PCM and log lines go out through carfish::AudioStream's pcm() / log().)
     void captureChanged(const QString &device);
 
 private slots:
@@ -65,8 +78,12 @@ private:
     static QHash<int, QString> parseSinkNames(const QStringList &shortSinks);
     void pactlAsync(const QStringList &args, std::function<void(bool, const QStringList &)> done);
     void releasePlayers(); // move them back to real hardware + unload the sink
+    // Pause the MPRIS players that are playing (Android's "audio becoming
+    // noisy" when the car goes away); returns the D-Bus names paused.
+    QStringList pausePlayingPlayers();
 
     GstElement *m_pipeline = nullptr;
+    QString m_requestedDevice = QStringLiteral("@DEFAULT_MONITOR@");
     QString m_device;        // source currently being captured
     bool m_loopback = false; // manage a dedicated capture sink + stream routing
     QString m_captureSink;   // our dedicated capture sink name (loopback mode)
@@ -90,4 +107,6 @@ private:
     int m_gen = 0;             // bumps on stop(); stale async pactl results are ignored
     bool m_checkBusy = false;  // an async re-check chain is running
     bool m_checkAgain = false; // another was requested meanwhile
+    MainVolume m_volume;       // phone media volume held at the top while capturing
+    QStringList m_pausedPlayers; // paused by us when the car took audio focus
 };

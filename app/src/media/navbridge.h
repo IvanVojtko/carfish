@@ -1,13 +1,15 @@
 #pragma once
 
+#include <carfish/navigation.h>
+
 #include <QObject>
 #include <QString>
 #include <QVariantList>
 
 // Carries turn-by-turn data from the projected map UI (MapPane, via the context
-// property "navBridge") to the AAP Session, which forwards it to the car's
+// property "navBridge") to the carfish::Session, which forwards it to the car's
 // instrument cluster (NavigationStatusService). Pure data + a signal; the
-// Session does the protocol.
+// Controller passes toUpdate() to the session and the library does the protocol.
 class NavBridge : public QObject
 {
     Q_OBJECT
@@ -59,6 +61,9 @@ public:
     QString eta() const { return m_eta; }
     QVariantList upcoming() const { return m_upcoming; }
     bool rerouting() const { return m_rerouting; }
+
+    // The current guidance for carfish::Session::updateNavigation().
+    carfish::NavigationUpdate toUpdate() const;
 
 signals:
     void updated();

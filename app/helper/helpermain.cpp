@@ -1,6 +1,7 @@
 #include "contactshelper.h"
-#include "usbgadget.h"
-#include "wifihelper.h"
+
+#include <carfish/system/usbgadget.h>
+#include <carfish/system/wifihelper.h>
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -21,11 +22,11 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
-    WifiHelper helper;
-    new HelperAdaptor(&helper); // parented to helper; exports org.carfish.Helper1
+    carfish::WifiHelper helper;
+    new carfish::WifiHelperAdaptor(&helper); // parented to helper; exports org.carfish.Helper1
 
-    UsbGadget usb;
-    new UsbAdaptor(&usb); // parented to usb; exports org.carfish.Usb1
+    carfish::UsbGadget usb;
+    new carfish::UsbGadgetAdaptor(&usb); // parented to usb; exports org.carfish.Usb1
 
     ContactsHelper contacts;
     new ContactsAdaptor(&contacts); // parented to contacts; exports org.carfish.Contacts1

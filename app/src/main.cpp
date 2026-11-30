@@ -19,8 +19,11 @@
 #include <QDir>
 
 #include <csignal>
+#include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
 #include <unistd.h>
 #if defined(__GLIBC__)
 #include <execinfo.h>
@@ -31,18 +34,120 @@
 // the log with async-signal-safe calls, then die the normal way.
 static int g_crashFd = -1;
 
-static void crashHandler(int sig)
+// Async-signal-safe formatting helpers for the crash handler.
+struct CrashLine {
+    char buf[256];
+    size_t n = 0;
+    void add(const char *s) { while (*s && n < sizeof(buf) - 1) buf[n++] = *s++; }
+    void hex(uintptr_t v)
+    {
+        char tmp[2 + 2 * sizeof(v)];
+        int i = 0;
+        do { tmp[i++] = "0123456789abcdef"[v & 0xf]; v >>= 4; } while (v && i < int(sizeof(tmp)));
+        add("0x");
+        while (i > 0 && n < sizeof(buf) - 1) buf[n++] = tmp[--i];
+    }
+    void dec(long v)
+    {
+        char tmp[24];
+        int i = 0;
+        if (v < 0) { add("-"); v = -v; }
+        do { tmp[i++] = char('0' + v % 10); v /= 10; } while (v && i < int(sizeof(tmp)));
+        while (i > 0 && n < sizeof(buf) - 1) buf[n++] = tmp[--i];
+    }
+    void flush(int fd) { buf[n++] = '\n'; (void)!::write(fd, buf, n); n = 0; }
+};
+
+static uintptr_t crashPc(void *ucontext)
+{
+    const ucontext_t *uc = static_cast<const ucontext_t *>(ucontext);
+    if (!uc)
+        return 0;
+#if defined(__aarch64__)
+    return uintptr_t(uc->uc_mcontext.pc);
+#elif defined(__arm__)
+    return uintptr_t(uc->uc_mcontext.arm_pc);
+#elif defined(__x86_64__)
+    return uintptr_t(uc->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__i386__)
+    return uintptr_t(uc->uc_mcontext.gregs[REG_EIP]);
+#else
+    return 0;
+#endif
+}
+
+// Writes the /proc/self/maps line that contains `addr` (which library the
+// crash happened in), using only read()/write().
+static void writeMapping(int fd, uintptr_t addr)
+{
+    const int maps = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (maps < 0)
+        return;
+    char buf[4096];
+    char line[512];
+    size_t len = 0;
+    ssize_t got;
+    bool found = false;
+    while (!found && (got = ::read(maps, buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < got && !found; ++i) {
+            if (buf[i] != '\n') {
+                if (len < sizeof(line) - 1)
+                    line[len++] = buf[i];
+                continue;
+            }
+            // "start-end perms ..." in hex
+            uintptr_t start = 0, end = 0;
+            size_t p = 0;
+            auto parse = [&](uintptr_t &v) {
+                for (; p < len; ++p) {
+                    const char c = line[p];
+                    const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+                    if (d < 0)
+                        break;
+                    v = (v << 4) | uintptr_t(d);
+                }
+            };
+            parse(start);
+            ++p; // '-'
+            parse(end);
+            if (addr >= start && addr < end) {
+                const char pre[] = "  in: ";
+                (void)!::write(fd, pre, sizeof(pre) - 1);
+                line[len++] = '\n';
+                (void)!::write(fd, line, len);
+                found = true;
+            }
+            len = 0;
+        }
+    }
+    ::close(maps);
+}
+
+static void crashHandler(int sig, siginfo_t *info, void *ucontext)
 {
     if (g_crashFd >= 0) {
-        char line[96];
         const char *name = sig == SIGSEGV ? "SIGSEGV" : sig == SIGABRT ? "SIGABRT" : sig == SIGBUS ? "SIGBUS"
                          : sig == SIGFPE ? "SIGFPE" : sig == SIGILL ? "SIGILL" : "signal";
-        size_t n = 0;
-        const char *pre = "CRASH: Carfish died on ";
-        for (const char *p = pre; *p && n < sizeof(line) - 2; ++p) line[n++] = *p;
-        for (const char *p = name; *p && n < sizeof(line) - 2; ++p) line[n++] = *p;
-        line[n++] = '\n';
-        (void)!::write(g_crashFd, line, n);
+        CrashLine l;
+        l.add("CRASH: Carfish died on ");
+        l.add(name);
+        l.flush(g_crashFd);
+        // Where and in which thread, written before the backtrace: unwinding a
+        // broken stack can itself fault, and then nothing more gets written.
+        const uintptr_t pc = crashPc(ucontext);
+        const long tid = long(::syscall(SYS_gettid));
+        l.add("  pc ");
+        l.hex(pc);
+        if (info && info->si_code > 0 && (sig == SIGSEGV || sig == SIGBUS)) { // a real fault, not kill()
+            l.add(" fault address ");
+            l.hex(uintptr_t(info->si_addr));
+        }
+        l.add(tid == long(::getpid()) ? " in the main thread" : " in thread ");
+        if (tid != long(::getpid()))
+            l.dec(tid);
+        l.flush(g_crashFd);
+        if (pc)
+            writeMapping(g_crashFd, pc);
 #if defined(__GLIBC__)
         void *frames[48];
         const int depth = backtrace(frames, 48);
@@ -63,8 +168,13 @@ static void installCrashHandler()
     void *warm[1];
     backtrace(warm, 1);
 #endif
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = crashHandler;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND; // a second fault kills us the normal way
+    sigemptyset(&sa.sa_mask);
     for (int sig : { SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL })
-        ::signal(sig, crashHandler);
+        ::sigaction(sig, &sa, nullptr);
 }
 
 // Headless mode runs a session without the phone UI, e.g. over SSH on the
@@ -144,7 +254,8 @@ int main(int argc, char *argv[])
         return runHeadless(*app);
 
     QScopedPointer<QQuickView> view(SailfishApp::createView());
-    Controller controller(view->engine());
+    QScopedPointer<Controller> owner(new Controller(view->engine()));
+    Controller &controller = *owner;
     controller.appendLog(QStringLiteral("app started (pid %1)").arg(QCoreApplication::applicationPid()));
     QObject::connect(app.data(), &QCoreApplication::aboutToQuit, &controller,
                      [&controller] { controller.appendLog(QStringLiteral("app closed")); });
@@ -160,6 +271,18 @@ int main(int argc, char *argv[])
     if (!session.registerObject(QStringLiteral("/org/carfish/App"), &controller)
             || !session.registerService(QStringLiteral("org.carfish.App")))
         controller.appendLog(QStringLiteral("automatic start unavailable: %1").arg(session.lastError().message()));
-    return app->exec();
+    const int ret = app->exec();
+
+    // Tear down in dependency order. The phone UI binds to `controller`, and a
+    // session puts the car screen's objects into the same QML engine, so the
+    // controller must outlive the view: end the session (and the car QML it
+    // created in this engine) first, then the UI, then the controller. The
+    // reverse order let the UI's teardown reach freed objects, which is the
+    // likely cause of the crash on exit after a drive.
+    session.unregisterObject(QStringLiteral("/org/carfish/App"));
+    controller.stop();
+    view.reset();
+    owner.reset();
+    return ret;
 #endif
 }

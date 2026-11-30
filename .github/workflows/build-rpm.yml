@@ -32,6 +32,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # carfish-lib (protocol + USB/wireless transports) must sit inside app/,
+      # at app/external/carfish-lib: the submodule, or its main branch if the
+      # submodule is not set up.
+      - name: Fetch carfish-lib
+        run: |
+          if [ ! -f app/external/carfish-lib/CMakeLists.txt ]; then
+            git clone --depth 1 https://github.com/IvanVojtko/carfish-lib.git app/external/carfish-lib
+          fi
 
       # The buildable project lives in app/, but the community build action builds
       # from the repo root (it copies the whole workspace and runs mb2 there, which

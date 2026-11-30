@@ -8,7 +8,7 @@
 // Receives microphone PCM streamed from the head unit (the car's mic, S16LE,
 // typically 16 kHz mono) and makes it available on the phone.
 //
-// The protocol delivery (open/receive/ack) lives in aap::Session; this class is
+// The protocol delivery (open/receive/ack) lives in carfish::Session; this class is
 // the consumer seam. For now it records the stream to a WAV file so the path can
 // be verified end to end, and re-emits each chunk via pcm() for a future voice
 // assistant / telephony uplink to attach to. Routing to a live PulseAudio source

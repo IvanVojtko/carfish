@@ -25,6 +25,12 @@ Android Auto Protocol (AAP) end to end and renders a native QML dashboard that
 is streamed to the car as H.264 video.
 
 ### Transport & protocol
+
+The protocol and both transports live in
+**[carfish-lib](https://github.com/IvanVojtko/carfish-lib)**, a separate library
+shared with other phone-side projects; its [`docs/`](https://github.com/IvanVojtko/carfish-lib/tree/main/docs)
+describe the protocol in detail. Carfish adds the car UI, media and apps.
+
 - **Wireless** — Bluetooth RFCOMM bring-up (Wi‑Fi Projection Protocol), joins the
   car's Wi‑Fi access point, then AAP over TCP.
 - **USB** — Android Open Accessory. When the car asks for Android Auto, the root
@@ -208,6 +214,12 @@ mkdir -p build-aarch64 && cd build-aarch64
 cmake -S app -B build-host -DDESKTOP_BUILD=ON && make -C build-host -j
 ```
 
+The build needs [carfish-lib](https://github.com/IvanVojtko/carfish-lib). CMake
+looks for it as the git submodule `app/external/carfish-lib`
+(`git submodule update --init`), then as a checkout next to this repository
+(`../carfish-lib`), then as an installed package; `-DCARFISH_LIB_DIR=<path>`
+overrides. It is built static and linked into the app, so the RPM is unchanged.
+
 **Continuous integration** builds the device RPM on every push — see
 [`.github/workflows/build-rpm.yml`](.github/workflows/build-rpm.yml). The RPMs
 are uploaded as workflow artifacts (and attached to GitHub Releases on tags).
@@ -239,11 +251,12 @@ stats every 10 s, the car's USB events and, if Carfish crashes, a backtrace.
 
 ## Test without a car
 
-- `app/tools/fake_hu.py` — a scriptable head unit over TCP (records the H.264
-  stream, taps the screen, toggles night mode).
-- `app/tools/hu_sim.py` / `app/tools/run_sim.sh` — a **windowed** simulator that
-  shows the projected UI live, sends touch on click/drag, and plays the media
-  audio; presets mimic real cars (resolution, margins, touch space).
+- `tools/fake_hu.py` (in carfish-lib) — a scriptable head unit over TCP
+  (records the H.264 stream, taps the screen, toggles night mode).
+- `app/tools/run_sim.sh` — starts the desktop build with carfish-lib's
+  **windowed** simulator (`tools/hu_sim.py`), which shows the projected UI live,
+  sends touch on click/drag, and plays the media audio; presets mimic real cars
+  (resolution, margins, touch space).
 - `carfish --headless --preview` — snapshot the UI to a PNG on the desk.
 
 See [`app/README.md`](app/README.md) for details.
@@ -254,7 +267,7 @@ See [`app/README.md`](app/README.md) for details.
 app/            the app: C++/Qt sources, QML (phone UI + carqml/ projected UI),
                 the root helper (helper/), packaging (rpm/, config/), icons,
                 vendored openh264 (thirdparty/), and dev tools (tools/)
-ANDROID_AUTO_PROTOCOL.md   protocol notes from analysis
+app/external/carfish-lib   the protocol + USB/wireless library (git submodule)
 .github/workflows/         CI that builds the RPM
 ```
 

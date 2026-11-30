@@ -97,7 +97,26 @@ carfish-[hv]-*.png
 ProCam_*.jpg
 aoa-probe.log
 carfish.log
+carfish.log.*
 *.log
+# Car/session captures: video streams, microphone recordings (voice), packet
+# dumps and crash cores can all contain private data.
+*.h264
+*.h265
+*.wav
+*.pcap
+*.pcapng
+*.btsnoop
+# core dumps (not source directories named core/)
+/core
+core.[0-9]*
+*.core
+# Python (the simulators) and sfdk in-tree build droppings
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.sfdk/
 
 # ======================================================================
 # EDITOR / OS

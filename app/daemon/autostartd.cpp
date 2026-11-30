@@ -12,6 +12,8 @@
 
 #include "util/autostartrules.h"
 
+#include <carfish/bluetooth.h>
+
 #include <QCoreApplication>
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -26,6 +28,7 @@
 #include <QFileSystemWatcher>
 #include <QProcess>
 #include <QHash>
+#include <QSet>
 #include <QSettings>
 #include <QTextStream>
 #include <QTimer>
@@ -154,15 +157,20 @@ private:
         const QVariantMap dev = qdbus_cast<QVariantMap>(reply.arguments().first());
         if (!dev.value(QStringLiteral("Paired")).toBool())
             return;
-        if (!autostart::notACarReason(dev.value(QStringLiteral("Class")).toUInt()).isEmpty())
+        if (!carfish::notACarReason(dev.value(QStringLiteral("Class")).toUInt()).isEmpty())
             return; // headphones, watches, computers: not worth a log line
         const QString address = dev.value(QStringLiteral("Address")).toString();
         const QString name = dev.value(QStringLiteral("Alias"), dev.value(QStringLiteral("Name"))).toString();
-        const bool aa = autostart::advertisesAndroidAuto(dev.value(QStringLiteral("UUIDs")).toStringList());
+        const bool aa = carfish::advertisesAndroidAuto(dev.value(QStringLiteral("UUIDs")).toStringList());
         m_settings.sync();
         const QString rule = autostart::btRule(m_settings, address, aa);
         if (rule != autostart::kWireless()) {
-            log(QStringLiteral("%1 connected over Bluetooth; set to do nothing").arg(name));
+            // Once per device: Bluetooth LE wearables (no device class, so not
+            // filtered above) reconnect every few seconds and flooded the log.
+            if (!m_ignoredLogged.contains(path)) {
+                m_ignoredLogged.insert(path);
+                log(QStringLiteral("%1 connected over Bluetooth; set to do nothing").arg(name));
+            }
             return;
         }
         if (m_connected.contains(path))
@@ -236,6 +244,7 @@ private:
 
     QSettings m_settings;
     QHash<QString, QString> m_connected; // BlueZ path -> name of cars we started wireless for
+    QSet<QString> m_ignoredLogged;       // devices whose "set to do nothing" was logged
     QList<Event> m_queue;        // events waiting for the app to come up
     bool m_launching = false;
     QElapsedTimer m_launchClock;

@@ -1,5 +1,10 @@
 #include "audiosource.h"
 
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusVariant>
 #include <QHash>
 #include <QList>
 #include <QLoggingCategory>
@@ -15,6 +20,10 @@ Q_LOGGING_CATEGORY(lcAudio, "aap.audio")
 // Unique PulseAudio client name for our capture, used to find and re-route the
 // stream afterwards (droid parks every record stream on the microphone).
 static const char kClientName[] = "sfauto-media";
+
+// Bumped by every start(): a delayed hand-back of streams to the speaker (see
+// releasePlayers) must not undo a capture that started again meanwhile.
+static int s_startGen = 0;
 
 // Config uses the token "@DEFAULT_MONITOR@" to mean "the monitor source of the
 // default sink" — i.e. whatever the phone is *playing* (Spotify etc.), so it can
@@ -76,8 +85,10 @@ static QString hardwarePlaybackSink()
 }
 
 AudioSource::AudioSource(QObject *parent)
-    : QObject(parent)
+    : carfish::AudioStream(parent)
 {
+    connect(this, &AudioSource::captureChanged, this,
+            [this](const QString &d) { emit log(tr("media audio: now capturing %1").arg(d)); });
     // Maintain the capture routing for the whole session: the user frequently
     // starts the music well AFTER the car session is up, and droid keeps trying
     // to park the record stream on the microphone, so we re-assert periodically.
@@ -98,6 +109,7 @@ AudioSource::~AudioSource()
 bool AudioSource::start(const QString &device, int sampleRate, int channels, QString *error)
 {
     stop();
+    ++s_startGen;
     m_sampleRate = sampleRate;
     m_channels = channels;
     // Loopback mode: create a dedicated capture sink, redirect media into it,
@@ -117,6 +129,21 @@ bool AudioSource::start(const QString &device, int sampleRate, int channels, QSt
     if (m_loopback) {
         m_watch.start();
         startPulseEvents();
+        // The capture is taken after each stream's (phone media) volume: hold
+        // it at the top so the car gets full-scale audio, as from Android.
+        // Done after adoptPlayers() so the phone speaker never plays it loud.
+        m_volume.boost();
+        const QString v = m_volume.takeLog();
+        if (!v.isEmpty())
+            emit log(v);
+        // Music we paused when the car took audio focus comes back with it.
+        for (const QString &name : m_pausedPlayers) {
+            QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(
+                name, QStringLiteral("/org/mpris/MediaPlayer2"),
+                QStringLiteral("org.mpris.MediaPlayer2.Player"), QStringLiteral("Play")));
+            emit log(QStringLiteral("media audio: resumed %1").arg(name));
+        }
+        m_pausedPlayers.clear();
     }
     return true;
 }
@@ -339,36 +366,99 @@ void AudioSource::pactlAsync(const QStringList &args, std::function<void(bool, c
     p->start(QStringLiteral("pactl"), args);
 }
 
-// On stop: move any streams still on the capture sink back to a real speaker
-// sink, then unload the null module we created so the phone audio is normal.
+// On stop: pause what is playing (as Android does when the car goes away),
+// give the phone its media volume back, move the streams still on the capture
+// sink back to a real speaker sink and unload the null module if we made it.
 void AudioSource::releasePlayers()
 {
-    if (m_captureSink.isEmpty())
+    if (m_captureSink.isEmpty()) {
+        m_volume.restore();
         return;
-    const QString hw = hardwarePlaybackSink();
+    }
     QHash<int, QString> sinkName;
     for (const QString &l : pactl({QStringLiteral("list"), QStringLiteral("short"), QStringLiteral("sinks")})) {
         const QStringList c = l.split(QLatin1Char('\t'));
         if (c.size() >= 2)
             sinkName.insert(c.at(0).trimmed().toInt(), c.at(1).trimmed());
     }
+    QList<int> ours;
+    bool playing = false;
     int idx = -1;
+    bool corked = false;
     for (const QString &raw : pactl({QStringLiteral("list"), QStringLiteral("sink-inputs")})) {
         const QString l = raw.trimmed();
         if (l.startsWith(QLatin1String("Sink Input #"))) {
             idx = l.midRef(12).toInt();
+            corked = false;
+        } else if (idx >= 0 && l.startsWith(QLatin1String("Corked:"))) {
+            // `pactl list` prints Sink: before Corked:, so this closes the entry.
+            corked = l.contains(QLatin1String("yes"));
+            if (ours.contains(idx) && !corked)
+                playing = true;
+            idx = -1;
         } else if (idx >= 0 && l.startsWith(QLatin1String("Sink:"))) {
             if (sinkName.value(l.midRef(5).trimmed().toInt()) == m_captureSink)
-                QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("move-sink-input"), QString::number(idx), hw});
-            idx = -1;
+                ours << idx;
         }
     }
-    if (!m_captureModule.isEmpty()) {
-        QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("unload-module"), m_captureModule});
-        qCInfo(lcAudio) << "unloaded capture sink module" << m_captureModule;
-    }
+
+    // Pause first; while the players stop, their streams stay on the silent
+    // capture sink so the phone speaker does not blurt out the next second.
+    const QStringList paused = playing ? pausePlayingPlayers() : QStringList();
+    m_pausedPlayers = paused; // resumed if the car gives audio focus back
+    for (const QString &name : paused)
+        emit log(QStringLiteral("media audio: paused %1").arg(name));
+
+    m_volume.restore();
+    const QString v = m_volume.takeLog();
+    if (!v.isEmpty())
+        emit log(v);
+
+    const QString hw = hardwarePlaybackSink();
+    const QString module = m_captureModule;
+    const int gen = s_startGen;
+    auto handBack = [ours, hw, module, gen] {
+        if (gen != s_startGen)
+            return; // capturing again: the streams belong to the new capture
+        for (int i : ours)
+            QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("move-sink-input"), QString::number(i), hw});
+        if (!module.isEmpty()) {
+            QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("unload-module"), module});
+            qCInfo(lcAudio) << "unloaded capture sink module" << module;
+        }
+    };
+    if (paused.isEmpty())
+        handBack();
+    else
+        QTimer::singleShot(800, QCoreApplication::instance(), handBack);
     m_captureModule.clear();
     m_captureSink.clear();
+}
+
+QStringList AudioSource::pausePlayingPlayers()
+{
+    QStringList paused;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected() || !bus.interface())
+        return paused;
+    const QStringList names = bus.interface()->registeredServiceNames().value();
+    for (const QString &name : names) {
+        if (!name.startsWith(QLatin1String("org.mpris.MediaPlayer2.")))
+            continue;
+        QDBusMessage get = QDBusMessage::createMethodCall(
+            name, QStringLiteral("/org/mpris/MediaPlayer2"), QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get"));
+        get << QStringLiteral("org.mpris.MediaPlayer2.Player") << QStringLiteral("PlaybackStatus");
+        const QDBusMessage r = bus.call(get, QDBus::Block, 500);
+        if (r.type() != QDBusMessage::ReplyMessage || r.arguments().isEmpty()
+            || r.arguments().first().value<QDBusVariant>().variant().toString() != QLatin1String("Playing"))
+            continue;
+        bus.asyncCall(QDBusMessage::createMethodCall(
+            name, QStringLiteral("/org/mpris/MediaPlayer2"), QStringLiteral("org.mpris.MediaPlayer2.Player"),
+            QStringLiteral("Pause")));
+        paused << name;
+    }
+    return paused;
 }
 
 bool AudioSource::buildPipeline(const QString &src, QString *error)
@@ -511,6 +601,7 @@ void AudioSource::followActiveSink()
 {
     if (!m_pipeline || !m_loopback)
         return;
+    m_volume.reassert(); // undo phone volume-key presses while projecting
     if (m_checkBusy) {
         m_checkAgain = true;
         return;

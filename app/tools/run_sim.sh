@@ -44,4 +44,14 @@ trap 'kill $APPPID 2>/dev/null' EXIT INT TERM
 sleep 2
 
 echo "Starting the head-unit simulator ..."
-exec python3 "$ROOT/app/tools/hu_sim.py" "$@"
+# The simulator lives in carfish-lib (tools/hu_sim.py): the submodule, else a
+# checkout next to this repository, else $CARFISH_LIB.
+LIB="${CARFISH_LIB:-}"
+for d in "$ROOT/app/external/carfish-lib" "$ROOT/../carfish-lib"; do
+    [ -z "$LIB" ] && [ -f "$d/tools/hu_sim.py" ] && LIB="$d"
+done
+if [ -z "$LIB" ]; then
+    echo "carfish-lib not found (git submodule update --init, or set CARFISH_LIB)"
+    exit 1
+fi
+exec python3 "$LIB/tools/hu_sim.py" "$@"

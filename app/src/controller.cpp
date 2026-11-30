@@ -1,19 +1,25 @@
 #include "controller.h"
 
-#include "aap/session.h"
+#include <carfish/bluetooth.h>
+#include <carfish/credentials.h>
+#include <carfish/session.h>
+#include <carfish/tcptransport.h>
+#include <carfish/usbffstransport.h>
+#include <carfish/usbgadgetclient.h>
+#include <carfish/wirelesssetup.h>
+
 #include "apps/appregistry.h"
 #include "apps/mpriscontroller.h"
 #include "apps/phonemanager.h"
 #include "led/ledcontroller.h"
+#include "media/audiosource.h"
 #include "media/carscreen.h"
-#include "transport/tcptransport.h"
-#include "transport/usbffstransport.h"
-#include "transport/usbhelperclient.h"
-#include "util/credentials.h"
+#include "media/carvideostream.h"
+#include "media/mainvolume.h"
+#include "media/micreceiver.h"
+#include "media/navbridge.h"
 #include "util/uanetwork.h"
 #include "util/autostartrules.h"
-#include "wireless/bluezprofile.h"
-#include "wireless/wirelesssetup.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -60,6 +66,35 @@ static constexpr int kMaxLogLines = 200;
 // Android's "head unit server" developer option listens on the same port.
 static constexpr quint16 kHeadUnitServerPort = 5277;
 
+// The phone identity for wireless head units (WifiVersionResponse). Kept
+// exactly as before the move to carfish-lib: a car recognises the phone by it.
+static carfish::WirelessSetup::Identity wirelessIdentity()
+{
+    carfish::WirelessSetup::Identity id;
+    id.deviceName = QStringLiteral("Jolla Phone (2026)");
+    id.serial = QStringLiteral("carfish");
+    id.instanceId = QStringLiteral("5a11f00d-0000-4a7b-8c9d-0e1f2a3b4c5d");
+    return id;
+}
+
+// The installed app icon, for the service discovery request of older head
+// units (null on the desktop build; the library then draws a plain disc).
+static QImage carfishIcon()
+{
+    static const char *const kPaths[] = {
+        "/usr/share/icons/hicolor/172x172/apps/carfish.png",
+        "/usr/share/icons/hicolor/128x128/apps/carfish.png",
+        "/usr/share/icons/hicolor/108x108/apps/carfish.png",
+        "/usr/share/icons/hicolor/86x86/apps/carfish.png",
+    };
+    QImage img;
+    for (const char *path : kPaths) {
+        if (img.load(QString::fromLatin1(path)))
+            break;
+    }
+    return img;
+}
+
 Controller::Controller(QQmlEngine *engine, QObject *parent)
     : QObject(parent)
     , m_engine(engine)
@@ -70,6 +105,9 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     , m_leds(new LedController(this))
     , m_screen(new CarScreen(engine, this))
 {
+    // A session that ended without cleaning up (crash, kill) left the phone's
+    // media volume at the top step it held for the car: give the user's back.
+    MainVolume::restoreLeftover();
     m_screen->setMediaSource(m_mpris);
     m_screen->setAppRegistry(m_apps);
     m_screen->setPhone(m_phone);
@@ -280,10 +318,10 @@ QVariantList Controller::btCars() const
         const QVariantMap dev = ifaces.value(QStringLiteral("org.bluez.Device1"));
         if (dev.isEmpty() || !dev.value(QStringLiteral("Paired")).toBool())
             continue;
-        if (!autostart::notACarReason(dev.value(QStringLiteral("Class")).toUInt()).isEmpty())
+        if (!carfish::notACarReason(dev.value(QStringLiteral("Class")).toUInt()).isEmpty())
             continue; // headphones, computers, watches...
         const QString address = dev.value(QStringLiteral("Address")).toString();
-        const bool aa = autostart::advertisesAndroidAuto(dev.value(QStringLiteral("UUIDs")).toStringList());
+        const bool aa = carfish::advertisesAndroidAuto(dev.value(QStringLiteral("UUIDs")).toStringList());
         QVariantMap m;
         m[QStringLiteral("address")] = address;
         m[QStringLiteral("path")] = path.path();
@@ -366,7 +404,7 @@ void Controller::setKeyPath(const QString &path)
 
 void Controller::refreshCertStatus()
 {
-    const QString s = util::inspectCredentials(certPath(), keyPath()).summary(certPath(), keyPath());
+    const QString s = carfish::inspectCredentials(certPath(), keyPath()).summary(certPath(), keyPath());
     if (s == m_certStatus)
         return;
     m_certStatus = s;
@@ -517,6 +555,8 @@ void Controller::setBatteryCapacityKwh(double kwh)
     m_settings.sync();
     if (m_screen)
         m_screen->setEvCapacityKwh(kwh);
+    if (m_session)
+        m_session->setBatteryCapacityKwh(kwh);
     emit batteryCapacityKwhChanged();
 }
 
@@ -579,7 +619,7 @@ void Controller::start(int mode)
     // The cert/key live in phone storage, supplied by the user (never bundled).
     // Fail early with a readable reason instead of a raw OpenSSL error later.
     refreshCertStatus();
-    const util::CredentialInfo cred = util::inspectCredentials(certPath(), keyPath());
+    const carfish::CredentialInfo cred = carfish::inspectCredentials(certPath(), keyPath());
     if (!cred.usable()) {
         appendLog(cred.summary(certPath(), keyPath()));
         setState(tr("Cannot start — check the certificate"));
@@ -594,20 +634,21 @@ void Controller::start(int mode)
 
     switch (mode) {
     case Wireless: {
-        m_wireless = new WirelessSetup(this);
+        m_wireless = new carfish::WirelessSetup(this);
+        m_wireless->setIdentity(wirelessIdentity());
         m_wireless->setTarget(target);
         m_sessionDevice = target;
-        connect(m_wireless, &WirelessSetup::status, this, [this](const QString &s) {
+        connect(m_wireless, &carfish::WirelessSetup::status, this, [this](const QString &s) {
             setState(s);
             appendLog(s);
         });
-        connect(m_wireless, &WirelessSetup::log, this, &Controller::appendLog);
-        connect(m_wireless, &WirelessSetup::failed, this, [this](const QString &r) {
+        connect(m_wireless, &carfish::WirelessSetup::log, this, &Controller::appendLog);
+        connect(m_wireless, &carfish::WirelessSetup::failed, this, [this](const QString &r) {
             appendLog(tr("Wireless setup failed: %1").arg(r));
             setState(tr("Waiting for head unit"));
         });
-        connect(m_wireless, &WirelessSetup::readyForProjection, this, [this](const QString &host, quint16 port) {
-            startSession(TcpTransport::client(host, port, this));
+        connect(m_wireless, &carfish::WirelessSetup::readyForProjection, this, [this](const QString &host, quint16 port) {
+            startSession(carfish::TcpTransport::client(host, port, this));
         });
         QString error;
         if (!m_wireless->start(&error)) {
@@ -624,8 +665,8 @@ void Controller::start(int mode)
         // The kernel's /dev/usb_accessory chardev does NOT re-enumerate on these
         // devices, so a direct read of it gets no AAP bytes — hence the switch.
         setState(tr("Waiting for the car (USB)"));
-        m_usbHelper = new UsbHelperClient(this);
-        connect(m_usbHelper, &UsbHelperClient::log, this, &Controller::appendLog);
+        m_usbHelper = new carfish::UsbGadgetClient(this);
+        connect(m_usbHelper, &carfish::UsbGadgetClient::log, this, &Controller::appendLog);
         m_usbSwitchTimer.setSingleShot(true);
         m_usbSwitchTimer.setInterval(12000);
         m_usbSwitchTimer.disconnect(this);
@@ -635,34 +676,34 @@ void Controller::start(int mode)
                          "devel-su journalctl -b -u carfish-helper"));
             setState(tr("USB switch stuck: replug the cable"));
         });
-        connect(m_usbHelper, &UsbHelperClient::startRequested, this, [this](const QString &model) {
+        connect(m_usbHelper, &carfish::UsbGadgetClient::startRequested, this, [this](const QString &model) {
             m_usbAuto = false; // a car answered: no auto-start timeout any more
             m_usbAutoTimer.stop();
             appendLog(tr("USB: car started Android Auto (%1)").arg(model));
             setState(tr("Switching USB to accessory mode"));
             m_usbSwitchTimer.start();
         });
-        connect(m_usbHelper, &UsbHelperClient::failed, this, [this](const QString &r) {
+        connect(m_usbHelper, &carfish::UsbGadgetClient::failed, this, [this](const QString &r) {
             m_usbSwitchTimer.stop();
             appendLog(tr("USB bring-up failed: %1").arg(r));
             setState(tr("Waiting for the car (USB)"));
         });
-        connect(m_usbHelper, &UsbHelperClient::ready, this, [this](const QString &ffsDir) {
+        connect(m_usbHelper, &carfish::UsbGadgetClient::ready, this, [this](const QString &ffsDir) {
             m_usbSwitchTimer.stop();
             appendLog(tr("USB accessory gadget ready (%1)").arg(ffsDir));
-            startSession(new UsbFfsTransport(ffsDir, this));
+            startSession(new carfish::UsbFfsTransport(ffsDir, this));
         });
         m_usbHelper->start();
         break;
     }
     case TcpServer:
         setState(tr("Listening on port %1").arg(kHeadUnitServerPort));
-        startSession(TcpTransport::server(kHeadUnitServerPort, this));
+        startSession(carfish::TcpTransport::server(kHeadUnitServerPort, this));
         break;
     }
 }
 
-void Controller::startSession(Transport *transport)
+void Controller::startSession(carfish::Transport *transport)
 {
     if (m_session)
         m_session->deleteLater();
@@ -670,24 +711,73 @@ void Controller::startSession(Transport *transport)
         m_transport->deleteLater();
     m_transport = transport;
 
-    aap::Session::Config cfg;
+    carfish::Session::Config cfg;
     cfg.certPath = certPath();
     cfg.keyPath = keyPath();
-    cfg.carQml = m_carQml;
-    if (m_audioDevice == QLatin1String("none"))
-        cfg.mediaAudio = false;
-    else if (!m_audioDevice.isEmpty())
-        cfg.audioDevice = m_audioDevice;
-    m_session = new aap::Session(transport, m_screen, cfg, this);
+    cfg.label = QStringLiteral("Carfish");
+    cfg.deviceName = QStringLiteral("Sailfish OS");
+    cfg.icon = carfishIcon();
+    // Media audio from the phone's players ("none", for the desktop simulator:
+    // no media audio channel at all).
+    AudioSource *audio = nullptr;
+    if (m_audioDevice != QLatin1String("none")) {
+        audio = new AudioSource;
+        if (!m_audioDevice.isEmpty())
+            audio->setDevice(m_audioDevice);
+    }
+    // The session owns its streams; the car UI renderer (m_screen) stays ours.
+    carfish::Session *session = new carfish::Session(transport, cfg, new CarVideoStream(m_screen, m_carQml),
+                                                     audio, this);
+    m_session = session;
+    session->setBatteryCapacityKwh(batteryCapacityKwh());
     m_sessionClock.start();
-    connect(m_session.data(), &aap::Session::stateChanged, this, &Controller::setState);
-    connect(m_session.data(), &aap::Session::logMessage, this, &Controller::appendLog);
+    connect(session, &carfish::Session::stateChanged, this, &Controller::setState);
+    connect(session, &carfish::Session::logMessage, this, &Controller::appendLog);
     // Steering-wheel media buttons drive the chosen media app over MPRIS.
-    connect(m_session.data(), &aap::Session::mediaKey, m_mpris, &MprisController::handleMediaKey);
+    connect(session, &carfish::Session::mediaKey, m_mpris, &MprisController::handleMediaKey);
+
+    // The head unit's touch screen and night-mode sensor drive the car UI.
+    connect(session, &carfish::Session::touch, m_screen,
+            [this](carfish::Session::TouchAction action, const QPointF &pos) {
+                m_screen->touch(action == carfish::Session::TouchDown ? CarScreen::Press
+                                : action == carfish::Session::TouchUp ? CarScreen::Release
+                                                                      : CarScreen::Move,
+                                pos);
+            });
+    connect(session, &carfish::Session::nightMode, m_screen, &CarScreen::setNightMode);
+    // Reflect an explicit play/pause key in the car UI at once. Not
+    // "play-pause": that forced the icon to "playing" on every press; the real
+    // state comes from the player (MPRIS) a moment later.
+    connect(session, &carfish::Session::mediaKey, m_screen, [this](const QString &action) {
+        if (action == QLatin1String("play") || action == QLatin1String("pause"))
+            m_screen->setCarProperty(QStringLiteral("playing"), action == QLatin1String("play"));
+    });
+
+    // Turn-by-turn from the map UI -> the car's instrument cluster.
+    if (auto *nav = qobject_cast<NavBridge *>(m_screen->navBridge())) {
+        connect(nav, &NavBridge::updated, session, [session, nav] {
+            session->updateNavigation(nav->toUpdate());
+        });
+        session->updateNavigation(nav->toUpdate());
+    }
+
+    // The car's microphone (voice button): recorded to a WAV file for now; a
+    // voice assistant / telephony uplink can attach to MicReceiver::pcm().
+    auto *mic = new MicReceiver(session);
+    connect(session, &carfish::Session::microphoneStarted, mic, [this, mic](int rate, int channels) {
+        const QString wav = QDir::homePath() + QStringLiteral("/carfish-mic.wav");
+        QString err;
+        if (!mic->begin(rate, channels, wav, &err))
+            appendLog(tr("microphone capture error: %1").arg(err));
+        else
+            appendLog(tr("microphone: recording to %1").arg(wav));
+    });
+    connect(session, &carfish::Session::microphoneData, mic, &MicReceiver::feed);
+    connect(session, &carfish::Session::microphoneStopped, mic, &MicReceiver::end);
 
     // Car fuel/energy level (EV battery + range) -> the map UI, for a
     // battery-at-arrival estimate alongside the ETA.
-    connect(m_session.data(), &aap::Session::energyStatus, m_screen,
+    connect(m_session.data(), &carfish::Session::energyStatus, m_screen,
             [this](int pct, int rangeKm, bool electric, bool low) {
                 m_screen->setEnergy(pct, rangeKm, electric, low);
             });
@@ -704,9 +794,9 @@ void Controller::startSession(Transport *transport)
         m_session->updateCall(state, m_phone->callNumber(), m_phone->callName());
     };
     connect(m_phone, &PhoneManager::callChanged, m_session.data(), pushCall);
-    connect(m_session.data(), &aap::Session::phoneChannelReady, m_session.data(), pushCall);
-    connect(m_session.data(), &aap::Session::phoneAnswer, m_phone, &PhoneManager::answer);
-    connect(m_session.data(), &aap::Session::phoneReject, m_phone, &PhoneManager::hangup);
+    connect(m_session.data(), &carfish::Session::phoneChannelReady, m_session.data(), pushCall);
+    connect(m_session.data(), &carfish::Session::phoneAnswer, m_phone, &PhoneManager::answer);
+    connect(m_session.data(), &carfish::Session::phoneReject, m_phone, &PhoneManager::hangup);
     // Now playing -> the car's own screens (when it advertises the service; the
     // session caches and replays once the channel opens, so push right away).
     connect(m_mpris, &MprisController::changed, m_session.data(), [this] {
@@ -714,7 +804,7 @@ void Controller::startSession(Transport *transport)
         pushMediaStatus();
     });
     connect(m_mpris, &MprisController::positionChanged, m_session.data(), [this] { pushMediaStatus(); });
-    connect(m_session.data(), &aap::Session::finished, this, [this](const QString &reason) {
+    connect(m_session.data(), &carfish::Session::finished, this, [this](const QString &reason) {
         appendLog(tr("Session ended: %1").arg(reason));
         if (m_mode == Wireless && m_running && m_wireless) {
             // Auto-reconnect: re-arm the wireless bring-up so a dropped car comes
