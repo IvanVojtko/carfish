@@ -34,34 +34,18 @@ static int s_startGen = 0;
 // PulseAudio for the real default sink at runtime and append ".monitor", falling
 // back to that known name if pactl is unavailable.
 //
-// pactl translates its "list" and "subscribe" output (German: "Ziel-Eingabe
-// #18", "Ziel:", "Unterbrochen:" for "Sink Input #18", "Sink:", "Corked:"),
-// while every parser here keys on the English words. On a non-English phone no
-// stream was ever found, so media stayed on the phone speaker and the mic guard
-// never saw our record stream. Every pactl run therefore uses the C locale.
-static void useCLocale(QProcess &p)
-{
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
-    env.remove(QStringLiteral("LANGUAGE"));
-    p.setProcessEnvironment(env);
-}
-
-// QProcess::execute("pactl", args) in the C locale; same return convention.
-static int pactlExec(const QStringList &args)
-{
-    QProcess p;
-    useCLocale(p);
-    p.start(QStringLiteral("pactl"), args);
-    if (!p.waitForFinished(-1))
-        return -2;
-    return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
-}
-
+// pactl translates its output (German: "Ziel-Eingabe #18", "Ziel:",
+// "Unterbrochen:" for "Sink Input #18", "Sink:", "Corked:"), while the parsers
+// here key on the English words, so on a non-English phone no stream was ever
+// found. Every pactl run whose output we parse (the lists here and in
+// pactlAsync, and `pactl subscribe`) therefore runs with LC_ALL=C. The
+// QProcess::execute() calls only use the exit code and are left as they are.
 static QStringList pactl(const QStringList &args)
 {
     QProcess p;
-    useCLocale(p);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    p.setProcessEnvironment(env);
     p.start(QStringLiteral("pactl"), args);
     if (!p.waitForFinished(1500) || p.exitStatus() != QProcess::NormalExit)
         return {};
@@ -181,7 +165,9 @@ void AudioSource::startPulseEvents()
     stopPulseEvents();
     m_events = new QProcess(this);
     connect(m_events, &QProcess::readyReadStandardOutput, this, &AudioSource::onPulseEvents);
-    useCLocale(*m_events);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C")); // English event names: see pactl()
+    m_events->setProcessEnvironment(env);
     m_events->start(QStringLiteral("pactl"), {QStringLiteral("subscribe")});
 }
 
@@ -268,7 +254,6 @@ bool AudioSource::ensureCaptureSink(QString *monitor, QString *error)
 
     // No null sink anywhere: create one (tracked so we unload it on stop).
     QProcess p;
-    useCLocale(p);
     p.start(QStringLiteral("pactl"), {QStringLiteral("load-module"), QStringLiteral("module-null-sink"),
                                       QStringLiteral("sink_name=%1").arg(QLatin1String(kCaptureSink))});
     if (p.waitForFinished(2000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0)
@@ -355,7 +340,7 @@ void AudioSource::adoptFrom(const QStringList &lines, bool async)
         const QStringList args = {QStringLiteral("move-sink-input"), QString::number(in.idx), m_captureSink};
         if (async) {
             pactlAsync(args, [](bool, const QStringList &) {});
-        } else if (pactlExec(args) != 0) {
+        } else if (QProcess::execute(QStringLiteral("pactl"), args) != 0) {
             continue;
         }
         ++moved;
@@ -391,7 +376,9 @@ void AudioSource::pactlAsync(const QStringList &args, std::function<void(bool, c
     connect(p, &QProcess::errorOccurred, this,
             [finish](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) finish(false); });
     QTimer::singleShot(3000, p, [p] { p->kill(); });
-    useCLocale(*p);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C")); // English list output: see pactl()
+    p->setProcessEnvironment(env);
     p->start(QStringLiteral("pactl"), args);
 }
 
@@ -450,9 +437,9 @@ void AudioSource::releasePlayers()
         if (gen != s_startGen)
             return; // capturing again: the streams belong to the new capture
         for (int i : ours)
-            pactlExec({QStringLiteral("move-sink-input"), QString::number(i), hw});
+            QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("move-sink-input"), QString::number(i), hw});
         if (!module.isEmpty()) {
-            pactlExec({QStringLiteral("unload-module"), module});
+            QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("unload-module"), module});
             qCInfo(lcAudio) << "unloaded capture sink module" << module;
         }
     };
@@ -598,7 +585,7 @@ void AudioSource::pinFrom(const QStringList &lines, bool async)
                     });
                     verified = false;
                 } else {
-                    verified = pactlExec(args) == 0;
+                    verified = QProcess::execute(QStringLiteral("pactl"), args) == 0;
                 }
             } else {
                 verified = true;
