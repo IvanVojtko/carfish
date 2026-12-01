@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QMargins>
 #include <QObject>
 #include <QPointF>
 #include <QRect>
@@ -66,7 +67,12 @@ public:
     ~CarScreen() override;
 
     // contentRect: the part of the frame the head unit actually shows.
-    bool start(const QUrl &qml, const QSize &size, int fps, QString *error, const QRect &contentRect = QRect());
+    // contentInsets: strips inside it the head unit draws over (its own status
+    // bar, rounded corners); the UI is laid out clear of them.
+    bool start(const QUrl &qml, const QSize &size, int fps, QString *error,
+               const QRect &contentRect = QRect(), const QMargins &contentInsets = QMargins());
+    // The head unit changed the layout mid-stream: move the UI, keep everything else.
+    void setLayout(const QRect &contentRect, const QMargins &contentInsets);
     void stop();
 
     bool nightMode() const;

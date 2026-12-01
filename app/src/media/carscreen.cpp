@@ -32,7 +32,8 @@ CarScreen::~CarScreen()
     stop();
 }
 
-bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *error, const QRect &contentRect)
+bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *error,
+                      const QRect &contentRect, const QMargins &contentInsets)
 {
     stop();
 
@@ -86,13 +87,28 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
         return false;
     }
     m_root->setParentItem(m_window->contentItem());
-    const QRect visible = contentRect.isValid() ? contentRect : QRect(QPoint(), size);
-    m_root->setPosition(visible.topLeft());
-    m_root->setSize(visible.size());
+    setLayout(contentRect, contentInsets);
 
     m_frameTimer.start(1000 / qMax(1, fps));
     qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps";
     return true;
+}
+
+void CarScreen::setLayout(const QRect &contentRect, const QMargins &contentInsets)
+{
+    if (!m_root || !m_window)
+        return;
+    // The UI goes in the visible area minus what the head unit draws over; the
+    // rest stays the window's black. Touches arrive in frame coordinates, so
+    // they still hit the item under them wherever the root sits.
+    const QRect frame(QPoint(), m_window->size());
+    const QRect visible = contentRect.isValid() ? contentRect : frame;
+    QRect ui = visible.marginsRemoved(contentInsets);
+    if (!ui.isValid())
+        ui = visible;
+    m_root->setPosition(ui.topLeft());
+    m_root->setSize(ui.size());
+    qCInfo(lcScreen) << "car UI at" << ui << "visible" << visible << "insets" << contentInsets;
 }
 
 void CarScreen::stop()

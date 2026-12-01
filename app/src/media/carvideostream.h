@@ -19,6 +19,7 @@ public:
     bool start(const carfish::VideoFormat &format, QString *error) override;
     void stop() override;
     void requestKeyFrame() override;
+    void updateLayout(const carfish::VideoFormat &format) override;
 
 private:
     CarScreen *m_screen;
