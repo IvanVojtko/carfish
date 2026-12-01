@@ -22,7 +22,8 @@ CarVideoStream::CarVideoStream(CarScreen *screen, const QUrl &carQml, QObject *p
 
 bool CarVideoStream::start(const carfish::VideoFormat &format, QString *error)
 {
-    return m_screen->start(m_carQml, format.size, format.fps, error, format.contentRect)
+    return m_screen->start(m_carQml, format.size, format.fps, error, format.contentRect,
+                           format.contentInsets)
         && m_encoder->start(format.size, format.fps, format.bitrateKbps, error);
 }
 
@@ -35,4 +36,14 @@ void CarVideoStream::stop()
 void CarVideoStream::requestKeyFrame()
 {
     m_encoder->requestKeyFrame();
+}
+
+void CarVideoStream::updateLayout(const carfish::VideoFormat &format)
+{
+    m_screen->setLayout(format.contentRect, format.contentInsets);
+    emit log(tr("car UI layout updated: visible %1x%2+%3+%4, insets l%5 t%6 r%7 b%8")
+                 .arg(format.contentRect.width()).arg(format.contentRect.height())
+                 .arg(format.contentRect.x()).arg(format.contentRect.y())
+                 .arg(format.contentInsets.left()).arg(format.contentInsets.top())
+                 .arg(format.contentInsets.right()).arg(format.contentInsets.bottom()));
 }
