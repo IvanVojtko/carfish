@@ -33,9 +33,19 @@ static int s_startGen = 0;
 // On Sailfish the playback monitor is "sink.primary_output.monitor"; we ask
 // PulseAudio for the real default sink at runtime and append ".monitor", falling
 // back to that known name if pactl is unavailable.
+//
+// pactl translates its output (German: "Ziel-Eingabe #18", "Ziel:",
+// "Unterbrochen:" for "Sink Input #18", "Sink:", "Corked:"), while the parsers
+// here key on the English words, so on a non-English phone no stream was ever
+// found. Every pactl run whose output we parse (the lists here and in
+// pactlAsync, and `pactl subscribe`) therefore runs with LC_ALL=C. The
+// QProcess::execute() calls only use the exit code and are left as they are.
 static QStringList pactl(const QStringList &args)
 {
     QProcess p;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    p.setProcessEnvironment(env);
     p.start(QStringLiteral("pactl"), args);
     if (!p.waitForFinished(1500) || p.exitStatus() != QProcess::NormalExit)
         return {};
@@ -155,6 +165,9 @@ void AudioSource::startPulseEvents()
     stopPulseEvents();
     m_events = new QProcess(this);
     connect(m_events, &QProcess::readyReadStandardOutput, this, &AudioSource::onPulseEvents);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C")); // English event names: see pactl()
+    m_events->setProcessEnvironment(env);
     m_events->start(QStringLiteral("pactl"), {QStringLiteral("subscribe")});
 }
 
@@ -363,6 +376,9 @@ void AudioSource::pactlAsync(const QStringList &args, std::function<void(bool, c
     connect(p, &QProcess::errorOccurred, this,
             [finish](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) finish(false); });
     QTimer::singleShot(3000, p, [p] { p->kill(); });
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C")); // English list output: see pactl()
+    p->setProcessEnvironment(env);
     p->start(QStringLiteral("pactl"), args);
 }
 
