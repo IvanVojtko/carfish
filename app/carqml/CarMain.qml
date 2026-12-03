@@ -1280,6 +1280,17 @@ Rectangle {
             color: root.fg; font.bold: true; font.pixelSize: root.unit * 0.05
             text: "Settings"
         }
+        // Which build is running, for bug reports from the car.
+        Text {
+            anchors.right: parent.right
+            anchors.rightMargin: root.pad * 1.3
+            anchors.baseline: settingsTitle.baseline
+            width: parent.width - settingsTitle.x - settingsTitle.width - root.pad * 3
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideMiddle
+            color: root.dim; font.pixelSize: root.unit * 0.028
+            text: settingsView.ok && carScreen.appVersion ? "Carfish " + carScreen.appVersion : ""
+        }
         Flickable {
             anchors.fill: parent
             anchors.topMargin: settingsTitle.y + settingsTitle.height + root.pad

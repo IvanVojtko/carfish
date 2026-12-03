@@ -30,6 +30,8 @@ class CarScreen : public QObject
     // themeMode is "auto", else forced by themeMode "day" / "night" (a setting
     // on the car's Settings screen, persisted by the Controller).
     Q_PROPERTY(bool nightMode READ nightMode NOTIFY nightModeChanged)
+    // The app version, shown on the car's Settings screen.
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     // Right-hand drive: the car UI mirrors (nav rail and map controls on the
     // right, the driver's side). Set on the car's Settings screen.
@@ -76,6 +78,7 @@ public:
     void stop();
 
     bool nightMode() const;
+    QString appVersion() const;
     void setNightMode(bool night);   // the head unit's sensor
     QString themeMode() const { return m_themeMode; }
     void setThemeMode(const QString &mode);

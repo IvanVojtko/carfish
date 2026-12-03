@@ -1,5 +1,7 @@
 #include "carscreen.h"
 
+#include "carfish_version.h"
+
 #include "navbridge.h"
 
 #include <QCoreApplication>
@@ -30,6 +32,11 @@ CarScreen::CarScreen(QQmlEngine *engine, QObject *parent)
 CarScreen::~CarScreen()
 {
     stop();
+}
+
+QString CarScreen::appVersion() const
+{
+    return QStringLiteral(CARFISH_VERSION);
 }
 
 bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *error,

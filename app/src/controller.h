@@ -37,6 +37,8 @@ class Controller : public QObject
     Q_PROPERTY(int mode READ mode NOTIFY modeChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    // The app version (package version on RPM builds), shown on the main page.
+    Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString log READ log NOTIFY logChanged)
     Q_PROPERTY(QString certPath READ certPath WRITE setCertPath NOTIFY certPathChanged)
     Q_PROPERTY(QString keyPath READ keyPath WRITE setKeyPath NOTIFY keyPathChanged)
@@ -64,6 +66,7 @@ public:
     int mode() const { return m_mode; }
     bool running() const { return m_running; }
     QString state() const { return m_state; }
+    QString version() const;
     QString log() const { return m_log.join(QLatin1Char('\n')); }
     QString certPath() const;
     void setCertPath(const QString &path);

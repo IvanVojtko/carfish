@@ -19,7 +19,10 @@ Page {
             width: parent.width
             spacing: Theme.paddingMedium
 
-            PageHeader { title: "Carfish" }
+            PageHeader {
+                title: "Carfish"
+                description: qsTr("Version %1").arg(controller.version)
+            }
 
             // Primary action: start/stop projection, right on the main screen.
             Button {

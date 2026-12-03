@@ -115,7 +115,22 @@ add_executable(carfish
 target_compile_definitions(carfish PRIVATE
     $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:QT_QML_DEBUG>
 )
+# The version shown in the app and written to carfish.log. The RPM build passes
+# -DCARFISH_VERSION=%{version}-%{release}; anything else reads the spec. It goes
+# into a generated header (rewritten only when it changes), so a new version
+# rebuilds the few files that show it, not the whole app.
+set(CARFISH_VERSION "" CACHE STRING "Version string shown in the app and the log (empty = from rpm/carfish.spec)")
+if(CARFISH_VERSION)
+    set(CARFISH_APP_VERSION "${CARFISH_VERSION}")
+else()
+    file(STRINGS ${CMAKE_SOURCE_DIR}/rpm/carfish.spec _spec_version REGEX "^Version:")
+    string(REGEX REPLACE "^Version:[ \t]*" "" _spec_version "${_spec_version}")
+    set(CARFISH_APP_VERSION "${_spec_version}-dev")
+endif()
+message(STATUS "Carfish version: ${CARFISH_APP_VERSION}")
+configure_file(${CMAKE_SOURCE_DIR}/src/version.h.in ${CMAKE_BINARY_DIR}/generated/carfish_version.h @ONLY)
 target_include_directories(carfish PRIVATE
+    ${CMAKE_BINARY_DIR}/generated
     ${CMAKE_SOURCE_DIR}/src
     ${OPENH264_INCLUDE}
     ${SAILFISH_INCLUDE_DIRS}

@@ -1,5 +1,7 @@
 #include "controller.h"
 
+#include "carfish_version.h"
+
 #include <carfish/bluetooth.h>
 #include <carfish/credentials.h>
 #include <carfish/session.h>
@@ -93,6 +95,11 @@ static QImage carfishIcon()
             break;
     }
     return img;
+}
+
+QString Controller::version() const
+{
+    return QStringLiteral(CARFISH_VERSION);
 }
 
 Controller::Controller(QQmlEngine *engine, QObject *parent)
@@ -852,7 +859,7 @@ void Controller::startSession(carfish::Transport *transport)
     pushMediaMetadata();
     pushMediaStatus();
 
-    appendLog(tr("Starting session over %1").arg(transport->describe()));
+    appendLog(tr("Starting session over %1 (Carfish %2)").arg(transport->describe(), version()));
     m_session->start();
     // Look for a Bluetooth ambient-light kit once the projection has settled
     // (an LE scan during the wireless AA bring-up would compete for the radio).

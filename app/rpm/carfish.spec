@@ -56,7 +56,8 @@ USB (Android Open Accessory) or wireless (Bluetooth RFCOMM + WiFi + TCP).
 %setup -q -n %{name}-%{version}
 
 %build
-%cmake
+# Shown in the app and written to carfish.log (sfdk adds a git suffix to dev builds).
+%cmake -DCARFISH_VERSION=%{version}-%{release}
 %make_build
 
 %install

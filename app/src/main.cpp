@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "carfish_version.h"
 
 #include <QCommandLineParser>
 #include <QDBusConnection>
@@ -129,7 +130,7 @@ static void crashHandler(int sig, siginfo_t *info, void *ucontext)
         const char *name = sig == SIGSEGV ? "SIGSEGV" : sig == SIGABRT ? "SIGABRT" : sig == SIGBUS ? "SIGBUS"
                          : sig == SIGFPE ? "SIGFPE" : sig == SIGILL ? "SIGILL" : "signal";
         CrashLine l;
-        l.add("CRASH: Carfish died on ");
+        l.add("CRASH: Carfish " CARFISH_VERSION " died on ");
         l.add(name);
         l.flush(g_crashFd);
         // Where and in which thread, written before the backtrace: unwinding a
@@ -202,6 +203,8 @@ static int runHeadless(QGuiApplication &app)
 
     QQmlEngine engine;
     Controller controller(&engine);
+    controller.appendLog(QStringLiteral("Carfish %1 started headless (pid %2)")
+                             .arg(controller.version()).arg(QCoreApplication::applicationPid()));
     if (p.isSet(QStringLiteral("cert")))
         controller.setCertPath(p.value(QStringLiteral("cert")));
     if (p.isSet(QStringLiteral("key")))
@@ -243,6 +246,7 @@ static int runHeadless(QGuiApplication &app)
 int main(int argc, char *argv[])
 {
     installCrashHandler();
+    QCoreApplication::setApplicationVersion(QStringLiteral(CARFISH_VERSION));
     gst_init(&argc, &argv);
 
 #ifdef CARFISH_DESKTOP
@@ -256,7 +260,8 @@ int main(int argc, char *argv[])
     QScopedPointer<QQuickView> view(SailfishApp::createView());
     QScopedPointer<Controller> owner(new Controller(view->engine()));
     Controller &controller = *owner;
-    controller.appendLog(QStringLiteral("app started (pid %1)").arg(QCoreApplication::applicationPid()));
+    controller.appendLog(QStringLiteral("Carfish %1 started (pid %2)")
+                             .arg(controller.version()).arg(QCoreApplication::applicationPid()));
     QObject::connect(app.data(), &QCoreApplication::aboutToQuit, &controller,
                      [&controller] { controller.appendLog(QStringLiteral("app closed")); });
     controller.setCarQml(QUrl::fromLocalFile(SailfishApp::pathTo(QStringLiteral("carqml/CarMain.qml")).toLocalFile()));
