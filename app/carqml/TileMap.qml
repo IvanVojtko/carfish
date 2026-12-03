@@ -50,6 +50,9 @@ Item {
     property int drivingZoom: 17
     readonly property int tileSize: 256
     property bool night: (typeof carScreen !== "undefined" && carScreen) ? carScreen.nightMode : false
+    // Radius of the rounded corners the embedding pane cuts off the map, so
+    // what sits in a corner (the attribution) can keep clear of the cut.
+    property real cornerRadius: 0
     // Tile URL template ({z}/{x}/{y}, optional {s}) from the phone settings;
     // osmTileHost (a "https://host/" prefix) overrides it for offline testing.
     property string tileUrl: (typeof osmTileHost !== "undefined" && osmTileHost)
@@ -990,6 +993,7 @@ Item {
     // "© OpenStreetMap" attribution (required by the tile usage policy).
     Rectangle {
         anchors.right: parent.right; anchors.bottom: parent.bottom
+        anchors.rightMargin: tm.cornerRadius
         width: credit.width + 10; height: credit.height + 4
         color: tm.night ? "#99000000" : "#99ffffff"
         Text {

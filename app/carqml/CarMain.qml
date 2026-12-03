@@ -580,6 +580,7 @@ Rectangle {
             source: Qt.resolvedUrl("TileMap.qml")
             onStatusChanged: root.mlog("map status=" + status + (status === Loader.Error ? " ERROR" : ""))
         }
+        Binding { target: realMap.item; property: "cornerRadius"; value: root.rad; when: realMap.status === Loader.Ready }
         // Tap anywhere on the map (in split view) to expand it full-screen.
         MouseArea {
             anchors.fill: parent
@@ -1006,6 +1007,21 @@ Rectangle {
                     MouseArea { anchors.fill: parent; onClicked: if (root.navMap) root.navMap.clearRoute() }
                 }
             }
+        }
+        // Rounded corners for the map itself. `clip` cuts to the pane's square
+        // bounds, so the map tiles would fill the corners the pane's radius
+        // leaves out. A frame in the page colour, one border width larger than
+        // the pane, covers exactly those corners: its inner edge is the pane's
+        // rounded outline, the rest of it lies outside and is clipped away.
+        Rectangle {
+            readonly property real frame: root.rad
+            anchors.fill: parent
+            anchors.margins: -frame
+            radius: root.rad + frame
+            color: "transparent"
+            border.width: frame
+            border.color: root.bg
+            z: 100
         }
     }
 
