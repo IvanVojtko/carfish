@@ -21,6 +21,7 @@ class LedController;
 class QQmlEngine;
 class QQmlNetworkAccessManagerFactory;
 namespace carfish {
+class BluetoothPairer;
 class Session;
 class Transport;
 class UsbGadgetClient;
@@ -182,6 +183,7 @@ private:
     AppRegistry *m_apps;
     MprisController *m_mpris;
     PhoneManager *m_phone;
+    carfish::BluetoothPairer *m_btPairer = nullptr; // car-initiated Bluetooth pairing (USB sessions)
     LedController *m_leds;
     int m_mode = Wireless;
     bool m_running = false;

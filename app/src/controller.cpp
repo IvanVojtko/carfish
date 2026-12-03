@@ -3,6 +3,7 @@
 #include "carfish_version.h"
 
 #include <carfish/bluetooth.h>
+#include <carfish/bluetoothpairer.h>
 #include <carfish/credentials.h>
 #include <carfish/session.h>
 #include <carfish/tcptransport.h>
@@ -724,6 +725,11 @@ void Controller::startSession(carfish::Transport *transport)
     cfg.label = QStringLiteral("Carfish");
     cfg.deviceName = QStringLiteral("Sailfish OS");
     cfg.icon = carfishIcon();
+    // Over USB the car doesn't know which phone this is until we say so on its
+    // Bluetooth channel, as the stock phone does; some head units keep their
+    // own screen until then. A wireless car already knows us (it was paired to
+    // start the session), so its pairing is left alone.
+    cfg.bluetoothPairing = m_mode == Usb;
     // Media audio from the phone's players ("none", for the desktop simulator:
     // no media audio channel at all).
     AudioSource *audio = nullptr;
@@ -737,6 +743,14 @@ void Controller::startSession(carfish::Transport *transport)
                                                      audio, this);
     m_session = session;
     session->setBatteryCapacityKwh(batteryCapacityKwh());
+    if (cfg.bluetoothPairing) {
+        // The phone's side of the pairing the car may start (BlueZ).
+        if (!m_btPairer) {
+            m_btPairer = new carfish::BluetoothPairer(this);
+            connect(m_btPairer, &carfish::BluetoothPairer::log, this, &Controller::appendLog);
+        }
+        m_btPairer->attach(session);
+    }
     m_sessionClock.start();
     connect(session, &carfish::Session::stateChanged, this, &Controller::setState);
     connect(session, &carfish::Session::logMessage, this, &Controller::appendLog);
