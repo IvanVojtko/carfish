@@ -838,15 +838,22 @@ void Controller::startSession(carfish::Transport *transport)
             // restart Android Auto now and then). Wait for it to come back
             // instead of leaving the user to press Start; a session that lasted
             // a while resets the retry budget.
+            // Two quick tries for a one-off drop, then slower ones: a Honda
+            // that had just booted failed five sessions in a row and only
+            // behaved two minutes after the first.
+            static const int kRetryDelaysMs[] = {1500, 1500, 5000, 10000, 20000, 20000, 20000, 20000};
+            static const int kRetries = int(sizeof(kRetryDelaysMs) / sizeof(kRetryDelaysMs[0]));
             if (m_sessionClock.elapsed() > 30000)
                 m_usbReconnects = 0;
             endSession(reason);
-            if (m_usbReconnects < 3) {
+            if (m_usbReconnects < kRetries) {
+                const int delay = kRetryDelaysMs[m_usbReconnects];
                 ++m_usbReconnects;
                 m_usbReconnectPending = true;
-                appendLog(tr("USB: reconnecting to the car (attempt %1)").arg(m_usbReconnects));
+                appendLog(tr("USB: reconnecting to the car in %1 s (attempt %2 of %3)")
+                              .arg(delay / 1000.0, 0, 'g', 2).arg(m_usbReconnects).arg(kRetries));
                 setState(tr("Reconnecting to the car (USB)"));
-                QTimer::singleShot(1500, this, [this] {
+                QTimer::singleShot(delay, this, [this] {
                     if (!m_usbReconnectPending || m_running)
                         return;
                     m_usbReconnectPending = false;
@@ -886,6 +893,7 @@ void Controller::startSession(carfish::Transport *transport)
 void Controller::stop()
 {
     m_usbReconnectPending = false;
+    m_usbReconnects = 0; // the user's own Stop/Start gets the full retry budget again
     m_resumeWireless = false;
     endSession(tr("stopped"));
 }
