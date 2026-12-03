@@ -199,7 +199,8 @@ Rectangle {
 
     // --- interactive state ---
     property string activeApp: "maps"
-    property bool playing: true
+    // Whether the music player is playing (false with no player open).
+    readonly property bool playing: hasMedia && media.playing
     // Tap the map to expand it full-screen (media collapses to a bottom
     // minibar); tap the minibar to return to split view (Android Auto style).
     property bool mapExpanded: false
@@ -282,7 +283,6 @@ Rectangle {
     // Live media backend (MPRIS), exposed by CarScreen as `media`. Falls back to
     // placeholder content when no player is present.
     readonly property bool hasMedia: (typeof media !== "undefined") && !!media && media.hasPlayer
-    Binding { target: root; property: "playing"; value: root.hasMedia ? media.playing : root.playing; when: root.hasMedia }
 
     color: bg
 
@@ -300,6 +300,10 @@ Rectangle {
             renderTarget: Canvas.Image
             antialiasing: true
             onColChanged: requestPaint()
+            onNameChanged: requestPaint()
+            // An icon created while its pane is hidden (the transport buttons
+            // with no music player open) is not drawn then: draw it when shown.
+            onVisibleChanged: if (visible) requestPaint()
             Component.onCompleted: requestPaint()
             onPaint: {
                 var ctx = getContext("2d");
@@ -1069,16 +1073,22 @@ Rectangle {
                                    : Math.min(parent.width - mediaPane.m * 2, parent.height * 0.34)
             height: width
             radius: root.rad * 0.8
-            gradient: Gradient {
+            // No music player open: a plain, quiet tile instead of the cover.
+            color: root.surface2
+            gradient: root.hasMedia ? artGradient : null
+            Gradient {
+                id: artGradient
                 GradientStop { position: 0.0; color: root.accent }
                 GradientStop { position: 1.0; color: "#7b5cff" }
             }
             Loader {
+                id: artIcon
                 anchors.centerIn: parent
                 width: parent.width * 0.4; height: width
                 sourceComponent: iconPainter
-                onLoaded: { item.name = "media"; item.col = "white"; }
+                onLoaded: item.name = "media"
             }
+            Binding { target: artIcon.item; property: "col"; value: root.hasMedia ? "white" : root.dim }
             Image {
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectCrop
@@ -1117,6 +1127,7 @@ Rectangle {
         // of buttons. Right-aligned in strip mode, bottom-centred in column mode.
         Item {
             id: controls
+            visible: root.hasMedia // nothing to control without a music player
             property real btn: mediaPane.strip
                                ? Math.max(mediaPane.uh * 0.36, Math.min(mediaPane.uh * 0.56, root.touch * 0.8))
                                : mediaPane.uh * 0.23
@@ -1154,13 +1165,9 @@ Rectangle {
                         MouseArea {
                             anchors.fill: parent
                             onClicked: {
-                                if (root.hasMedia) {
-                                    if (modelData === "playpause") media.playPause()
-                                    else if (modelData === "next") media.next()
-                                    else if (modelData === "prev") media.previous()
-                                } else if (primary) {
-                                    root.playing = !root.playing
-                                }
+                                if (modelData === "playpause") media.playPause()
+                                else if (modelData === "next") media.next()
+                                else if (modelData === "prev") media.previous()
                             }
                         }
                     }
@@ -1178,27 +1185,29 @@ Rectangle {
             x: mediaPane.strip ? art.x + art.width + mediaPane.m * 1.2 : mediaPane.m
             y: mediaPane.strip ? (mediaPane.height - height) / 2
                                : art.y + art.height + mediaPane.m
-            width: mediaPane.strip ? controls.x - x - mediaPane.m * 1.2
+            width: mediaPane.strip ? (root.hasMedia ? controls.x : mediaPane.width) - x - mediaPane.m * 1.2
                                    : mediaPane.width - mediaPane.m * 2
             spacing: mediaPane.uh * 0.04
             Text {
+                visible: root.hasMedia
                 width: parent.width; elide: Text.ElideRight
                 color: root.fg; font.bold: true
                 font.pixelSize: mediaPane.uh * (mediaPane.strip ? 0.2 : 0.1)
-                text: root.hasMedia ? (media.title !== "" ? media.title : "Unknown track")
-                                    : (root.playing ? "Golden Hour" : "Paused")
+                text: root.hasMedia ? (media.title !== "" ? media.title : "Unknown track") : ""
             }
             Text {
                 width: parent.width; elide: Text.ElideRight
                 color: root.dim
                 font.pixelSize: mediaPane.uh * (mediaPane.strip ? 0.14 : 0.07)
+                // Without a music player the pane stays empty but for this line.
                 text: root.hasMedia ? (media.artist + (media.album !== "" ? " · " + media.album : ""))
-                                    : "Sailfish FM · Drive playlist"
+                                    : qsTr("No music player open")
             }
         }
 
         // progress: a thin line pinned to the bottom edge.
         Rectangle {
+            visible: root.hasMedia
             anchors.left: parent.left; anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.leftMargin: mediaPane.strip ? art.width + mediaPane.m * 2 : mediaPane.m
