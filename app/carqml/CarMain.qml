@@ -133,8 +133,20 @@ Rectangle {
     readonly property bool landscape: width >= height
     readonly property real unit: Math.min(width, height)
     // Slimmer nav rail so the map/content gets more room (Android Auto keeps its
-    // chrome thin).
-    readonly property real railT: Math.round((root.landscape ? width : height) * (root.landscape ? 0.11 : 0.1))
+    // chrome thin). On very wide screens (wider than 2:1, e.g. an MG/SAIC head
+    // unit showing a 1920x640 strip) 11 % of the width is far too thick for the
+    // height, so the rail is capped at 22 % of the height there; 16:9 and
+    // narrower screens keep 11 % of the width.
+    readonly property real railT: Math.round(root.landscape ? Math.min(width * 0.11, height * 0.22)
+                                                            : height * 0.1)
+    // Nav rail buttons: 72 % of the rail's thickness, but never so big that the
+    // five of them (plus spacing) overflow the rail's length. On the 1920x640
+    // strip they did: the top and bottom buttons were cut off, which looked
+    // like the car's own UI covering ours.
+    readonly property int navCount: navModel.count
+    readonly property real navGap: root.landscape ? root.pad * 1.3 : root.pad
+    readonly property real navBtn: Math.round(Math.min(root.railT * 0.72,
+        ((root.landscape ? height : width) - 2 * root.pad - (root.navCount - 1) * root.navGap) / root.navCount))
     readonly property real pad: Math.round(root.unit * 0.025)
     readonly property real rad: Math.round(root.unit * 0.03)
     // Smallest comfortable touch target, in head-unit pixels (~160 dpi panels).
@@ -504,12 +516,12 @@ Rectangle {
             rows: root.landscape ? navModel.count : 1
             // Right-hand drive: Maps nearest the driver on a bottom rail too.
             layoutDirection: root.rhd ? Qt.RightToLeft : Qt.LeftToRight
-            columnSpacing: root.pad
-            rowSpacing: root.pad * 1.3
+            columnSpacing: root.navGap
+            rowSpacing: root.navGap
             Repeater {
                 model: navModel
                 Rectangle {
-                    width: Math.round(root.railT * 0.72)
+                    width: root.navBtn
                     height: width
                     radius: width * 0.28
                     color: root.activeApp === key ? root.accent : "transparent"
