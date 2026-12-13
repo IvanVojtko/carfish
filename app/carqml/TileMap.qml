@@ -48,6 +48,21 @@ Item {
     // snap to a street-level driving zoom once we actually know where we are.
     property int zoom: 15
     property int drivingZoom: 17
+    // While navigating: close in town, further out as speed rises (like
+    // Google Maps), unless the driver zoomed by hand in the last 30 s.
+    property int navZoom: 18
+    property double _manualZoomUntil: 0
+    property int _zoomVotes: 0
+    function zoomBy(d) {
+        zoom = Math.max(4, Math.min(19, zoom + d))
+        _manualZoomUntil = Date.now() + 30000
+    }
+    function _autoZoom() {
+        if (!navigating || !follow || Date.now() < _manualZoomUntil) { _zoomVotes = 0; return }
+        var want = speedKmh < 60 ? navZoom : (speedKmh < 100 ? navZoom - 1 : navZoom - 2)
+        if (want === zoom) { _zoomVotes = 0; return }
+        if (++_zoomVotes >= 3) { zoom = want; _zoomVotes = 0 } // 3 fixes in a row: no flicker
+    }
     readonly property int tileSize: 256
     property bool night: (typeof carScreen !== "undefined" && carScreen) ? carScreen.nightMode : false
     // Radius of the rounded corners the embedding pane cuts off the map, so
@@ -101,10 +116,17 @@ Item {
     property var _limitAt: null
     property double _limitTime: 0
     property bool _limitBusy: false
+    property var _limitXhr: null
     property int _limitMisses: 0
     function _checkSpeedLimit(here) {
-        if (_limitBusy) return
         var now = Date.now()
+        // Qt 5.6 network requests have no timeout: one stalled by a network
+        // switch (home WiFi -> car WiFi) would block every later lookup.
+        if (_limitBusy && now - _limitTime > 15000) {
+            if (_limitXhr) _limitXhr.abort()
+            _limitBusy = false
+        }
+        if (_limitBusy) return
         if (_limitAt && (now - _limitTime < 8000 || here.distanceTo(_limitAt) < 120)) return
         var q = here
         if (navigating && _routeCoords.length) {
@@ -115,20 +137,32 @@ Item {
             }
             if (best > offRouteM) q = here   // off the route: use where we are
         }
-        _limitBusy = true; _limitAt = here; _limitTime = now
+        // A copy: `here` is gps.position.coordinate, a live reference that
+        // follows the GPS. Stored as is, the distance since the last lookup
+        // stayed 0 and the limit never updated after the first one.
+        _limitBusy = true; _limitAt = _copyCoord(here); _limitTime = now
+        q = _copyCoord(q)
         var xhr = new XMLHttpRequest()
+        _limitXhr = xhr
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return
-            _limitBusy = false
-            if (xhr.status !== 200) return
+            if (xhr.readyState !== XMLHttpRequest.DONE || xhr !== _limitXhr) return
+            _limitBusy = false; _limitXhr = null
+            if (xhr.status !== 200) {
+                mlog("speed limit lookup failed: HTTP " + xhr.status)
+                return
+            }
             try {
                 var r = JSON.parse(xhr.responseText)
                 // Ignore paths the car can't be on (keep the last limit).
                 if (r.category !== "highway" || /^(footway|cycleway|path|pedestrian|steps|track|bridleway|corridor)$/.test(r.type))
                     return
                 var res = _limitFor(r.type, r.extratags || {}, (r.address || {}).country_code)
+                var before = speedLimit
                 if (res.kmh > 0) { _limitMisses = 0; speedLimit = res.kmh; speedLimitInferred = res.inferred }
                 else if (++_limitMisses >= 2) speedLimit = -1  // road has no tag: don't show a stale limit
+                if (speedLimit !== before)
+                    mlog("speed limit " + (speedLimit > 0 ? speedLimit + " km/h" + (speedLimitInferred ? " (default)" : "")
+                                                         : "unknown") + " on a " + r.type + " road")
             } catch (e) { }
         }
         xhr.open("GET", "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&extratags=1&layer=address"
@@ -199,7 +233,15 @@ Item {
     }
     // Tiles/route/markers live on a SQUARE canvas sized to the viewport diagonal
     // so that, when rotated, its corners still cover the whole visible area.
-    readonly property real _canvas: Math.ceil(Math.sqrt(width * width + height * height))
+    // The car sits focusX/focusY pixels from the viewport centre (CarMain keeps
+    // it in the middle of the part of the map its cards leave uncovered); the
+    // canvas grows by twice that so it still covers the viewport.
+    property real focusX: 0
+    property real focusY: 0
+    readonly property real _canvas: Math.ceil(Math.sqrt(width * width + height * height)
+                                              + 2 * Math.max(Math.abs(focusX), Math.abs(focusY)))
+    // Marker / route sizes follow the short edge (the map may be very wide).
+    readonly property real _u: Math.min(width, height)
 
     // --- live traffic overlay (TomTom flow tiles) ---
     // Keyless OSM has no traffic data, so this needs a user-supplied TomTom key
@@ -222,6 +264,11 @@ Item {
     property string nextInstruction: ""      // e.g. "Turn right onto Main St"
     property string nextDistance: ""         // e.g. "300 m"
     property int maneuverDir: 0              // QtLocation RouteManeuver.Direction-style
+    // Lanes at the next maneuver (from OSRM): [[{shape, hl}, ...], ...], one
+    // entry per lane, left to right; hl = this arrow is on the route. shape:
+    // 0 none, 1 straight, 2/3 slight left/right, 4/5 left/right, 6/7 sharp
+    // left/right, 8/9 u-turn (left/right-hand traffic). Empty when unknown.
+    property var nextLanes: []
     property int remainingM: 0
     property int remainingS: 0
     property string etaText: ""
@@ -376,8 +423,7 @@ Item {
     property var _chargerHere: null
     property var _chargerSeen: ({})
     function findChargers() {
-        _chargerHere = (gps.position.latitudeValid && gps.position.longitudeValid)
-                       ? gps.position.coordinate : QtPositioning.coordinate(centerLat, centerLon)
+        _chargerHere = hereCoord()
         chargerModel = []
         _chargerSeen = {}
         chargerSearching = true
@@ -482,8 +528,11 @@ Item {
     // Where we are (GPS, else the map centre).
     function hereCoord() {
         return (gps.position.latitudeValid && gps.position.longitudeValid)
-               ? gps.position.coordinate : QtPositioning.coordinate(centerLat, centerLon)
+               ? _copyCoord(gps.position.coordinate) : QtPositioning.coordinate(centerLat, centerLon)
     }
+    // gps.position.coordinate is a live reference that follows the GPS: copy
+    // it before keeping it anywhere.
+    function _copyCoord(c) { return QtPositioning.coordinate(c.latitude, c.longitude) }
     function _headingNow() {
         return gps.position.directionValid ? gps.position.direction : -1
     }
@@ -572,7 +621,8 @@ Item {
         remainingM = _totalM; remainingS = _totalS
         etaText = Qt.formatTime(new Date(Date.now() + r.duration * 1000), "hh:mm")
         summary = _fmtDist(r.distance) + " · " + _fmtTime(r.duration)
-        navigating = true; follow = true; zoom = drivingZoom
+        navigating = true; follow = true
+        if (Date.now() >= _manualZoomUntil) zoom = navZoom
         _updateStep()
         mlog("route ready: " + _routeCoords.length + " pts, " + steps.length + " steps")
     }
@@ -584,6 +634,7 @@ Item {
         _totalM = 0; _totalS = 0
         summary = ""; nextInstruction = ""; nextDistance = ""; destinationLabel = ""
         maneuverDir = 0; remainingM = 0; remainingS = 0; etaText = ""
+        nextLanes = []
         zoom = drivingZoom
         if (typeof navBridge !== "undefined" && navBridge) {
             navBridge.setUpcoming([])
@@ -610,6 +661,8 @@ Item {
         var s = _steps[_curStep]
         maneuverDir = s.dir
         nextInstruction = s.text
+        if (JSON.stringify(nextLanes) !== JSON.stringify(s.lanes || []))
+            nextLanes = s.lanes || []
         var dm = here ? Math.round(here.distanceTo(QtPositioning.coordinate(s.lat, s.lon))) : s.dist
         nextDistance = _fmtDist(dm)
         // Live route-remaining = distance to the next maneuver + the length of
@@ -841,8 +894,8 @@ Item {
     Item {
         id: mapContent
         width: tm._canvas; height: tm._canvas
-        x: (tm.width - width) / 2
-        y: (tm.height - height) / 2
+        x: (tm.width - width) / 2 + tm.focusX
+        y: (tm.height - height) / 2 + tm.focusY
         transformOrigin: Item.Center
         rotation: tm.headingUp ? -tm._dispHeading : 0
         Behavior on rotation { RotationAnimation { duration: 220; direction: RotationAnimation.Shortest } }
@@ -926,15 +979,16 @@ Item {
             var ctx = getContext("2d"); ctx.reset()
             if (!tm.navigating || tm._routeCoords.length < 2) return
             ctx.lineJoin = "round"; ctx.lineCap = "round"
-            ctx.strokeStyle = "white"; ctx.lineWidth = Math.max(8, tm.width * 0.016); _trace(ctx); ctx.stroke()
-            ctx.strokeStyle = "#4c8dff"; ctx.lineWidth = Math.max(5, tm.width * 0.011); _trace(ctx); ctx.stroke()
+            ctx.strokeStyle = tm.night ? "#0b3b4a" : "white"
+            ctx.lineWidth = Math.max(9, tm._u * 0.028); _trace(ctx); ctx.stroke()
+            ctx.strokeStyle = "#1fb4e0"; ctx.lineWidth = Math.max(6, tm._u * 0.019); _trace(ctx); ctx.stroke()
         }
     }
 
     // Destination pin.
     Rectangle {
         visible: tm.navigating && tm._destCoord !== null
-        width: Math.max(18, tm.width * 0.03); height: width; radius: width / 2
+        width: Math.max(18, tm._u * 0.045); height: width; radius: width / 2
         x: (tm._destCoord ? tm.screenX(tm._destCoord.longitude) : 0) - width / 2
         y: (tm._destCoord ? tm.screenY(tm._destCoord.latitude) : 0) - height
         color: "#ff3b30"; border.color: "white"; border.width: Math.max(2, width * 0.14)
@@ -947,7 +1001,7 @@ Item {
     Item {
         id: marker
         visible: gps.position.latitudeValid && gps.position.longitudeValid
-        width: Math.max(26, tm.width * 0.05); height: width
+        width: Math.max(26, tm._u * 0.075); height: width
         x: tm._canvas / 2 - width / 2
         y: tm._canvas / 2 - height / 2
         property bool hasHeading: gps.position.directionValid
@@ -971,7 +1025,7 @@ Item {
                     ctx.lineTo(cx, h * 0.68);          // notch
                     ctx.lineTo(w * 0.18, h * 0.92);    // left wing
                     ctx.closePath();
-                    ctx.fillStyle = "#4c8dff";
+                    ctx.fillStyle = "#1fb4e0";
                     ctx.fill();
                     ctx.lineWidth = Math.max(2, w * 0.07);
                     ctx.lineJoin = "round";
@@ -985,15 +1039,21 @@ Item {
             anchors.centerIn: parent
             visible: !marker.hasHeading
             width: parent.width * 0.6; height: width; radius: width / 2
-            color: "#4c8dff"; border.color: "white"; border.width: Math.max(2, width * 0.14)
+            color: "#1fb4e0"; border.color: "white"; border.width: Math.max(2, width * 0.14)
         }
     }
     } // mapContent (rotates with the map)
 
     // "© OpenStreetMap" attribution (required by the tile usage policy).
+    // CarMain moves it clear of its cards.
+    property real creditRightMargin: cornerRadius
+    property real creditVMargin: 0
+    property bool creditAtTop: false
     Rectangle {
-        anchors.right: parent.right; anchors.bottom: parent.bottom
-        anchors.rightMargin: tm.cornerRadius
+        anchors.right: parent.right
+        anchors.rightMargin: tm.creditRightMargin
+        y: tm.creditAtTop ? tm.creditVMargin : tm.height - height - tm.creditVMargin
+        radius: tm.creditAtTop ? height / 2 : 0
         width: credit.width + 10; height: credit.height + 4
         color: tm.night ? "#99000000" : "#99ffffff"
         Text {
@@ -1043,7 +1103,7 @@ Item {
                 // parked car reads 0, not 1-2 km/h of noise.
                 if (position.speedValid && position.speed >= 0)
                     tm.speedKmh = position.speed < 0.8 ? 0 : Math.round(position.speed * 3.6)
-                if (tm.navigating) tm._updateStep()
+                if (tm.navigating) { tm._updateStep(); tm._autoZoom() }
                 tm._checkSpeedLimit(position.coordinate)
             }
         }
