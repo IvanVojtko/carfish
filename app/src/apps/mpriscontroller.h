@@ -26,15 +26,19 @@ class MprisController : public QObject
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY changed)
     Q_PROPERTY(double progress READ progress NOTIFY positionChanged)
-    // The current play queue / track list, when the player exposes the optional
-    // MPRIS TrackList interface (the Sailfish Android bridge does, so Spotify's
-    // queue is listable). Each entry: { id, title, artist, album, current }.
+    // Whether the player offers the optional MPRIS TrackList interface (its
+    // HasTrackList flag). Jolla's App Support bridge, which carries Android
+    // players such as Spotify, does not, so their queue cannot be listed.
+    Q_PROPERTY(bool hasTrackList READ hasTrackList NOTIFY changed)
+    // The current play queue / track list, from that TrackList interface.
+    // Each entry: { id, title, artist, album, current }.
     Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
     Q_PROPERTY(bool hasQueue READ hasQueue NOTIFY queueChanged)
 public:
     explicit MprisController(QObject *parent = nullptr);
 
     bool hasPlayer() const { return !m_service.isEmpty(); }
+    bool hasTrackList() const { return m_hasTrackList; }
     bool playing() const { return m_playing; }
     QString title() const { return m_title; }
     QString artist() const { return m_artist; }
@@ -102,5 +106,6 @@ private:
     QString m_trackId;        // mpris:trackid of the current track (queue highlight)
     QVariantList m_queue;     // current TrackList entries
     bool m_wantQueue = false; // keep the queue refreshed after the user opened it
+    bool m_hasTrackList = false; // the player's MPRIS HasTrackList
     QStringList m_preferred;  // normalised hints for the user's chosen player
 };

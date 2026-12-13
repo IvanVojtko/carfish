@@ -195,9 +195,16 @@ void MprisController::selectPlayer(const QString &service)
     if (!m_service.isEmpty())
         setPlayerConnected(m_service, false);
     m_service = service;
+    m_hasTrackList = false;
     if (!m_service.isEmpty()) {
         setPlayerConnected(m_service, true);
-        qCInfo(lcMpris) << "active player:" << m_service;
+        // The root interface's HasTrackList says whether the queue can be read.
+        QDBusMessage tl = QDBusMessage::createMethodCall(m_service, kPath, kPropsIface, QStringLiteral("Get"));
+        tl << QStringLiteral("org.mpris.MediaPlayer2") << QStringLiteral("HasTrackList");
+        const QDBusMessage tr = QDBusConnection::sessionBus().call(tl, QDBus::Block, 1000);
+        m_hasTrackList = tr.type() == QDBusMessage::ReplyMessage && !tr.arguments().isEmpty()
+                && tr.arguments().first().value<QDBusVariant>().variant().toBool();
+        qCInfo(lcMpris) << "active player:" << m_service << (m_hasTrackList ? "(has a track list)" : "");
         readState();
         m_stateTimer.start();
     } else {
@@ -332,8 +339,9 @@ void MprisController::call(const QString &method)
 
 // Read the optional MPRIS TrackList interface: the Tracks property is an array
 // of object paths; GetTracksMetadata returns their metadata (a{sv} per track).
-// The Sailfish Android MPRIS bridge (mprisam) implements this, so an Android
-// player's play queue — e.g. Spotify's — can be listed and jumped into.
+// The third-party mprisam bridge implements it for Android players, but
+// Jolla's own App Support bridge does not (HasTrackList false, checked
+// 2026-12-11 with Spotify), so there the queue stays empty.
 void MprisController::refreshQueue()
 {
     m_wantQueue = true;
