@@ -12,6 +12,8 @@
 #include <QSqlError>
 #include <QSqlQuery>
 
+#include <cstdio>
+#include <cstdlib>
 #include <pwd.h>
 #include <unistd.h>
 
@@ -203,18 +205,27 @@ static bool callerIsCarfish(const QDBusConnection &bus, const QString &sender, u
         return true;
     if (!exe.startsWith("/usr/libexec/mapplauncherd/"))
         return false;
-    QFile maps(QString::fromLatin1(proc + "/maps"));
-    if (!maps.open(QIODevice::ReadOnly))
+    // Read with stdio: /proc files report size 0, so QFile::atEnd() is true
+    // before anything is read and a `while (!atEnd())` loop never ran. That
+    // refused every booster-launched Carfish, i.e. every car session, so the
+    // recent calls showed bare numbers.
+    FILE *maps = ::fopen((proc + "/maps").constData(), "re");
+    if (!maps)
         return false;
+    bool found = false;
+    char *raw = nullptr;
+    size_t cap = 0;
     // "addr perms offset dev inode path"
-    while (!maps.atEnd()) {
-        const QByteArray line = maps.readLine().trimmed();
+    while (!found && ::getline(&raw, &cap, maps) > 0) {
+        const QByteArray line = QByteArray(raw).trimmed();
         const QList<QByteArray> f = line.split(' ');
-        if (f.size() >= 2 && f.at(1).contains('x')
-                && (line.endsWith(QByteArray(" ") + kCarfishExe) || line.endsWith(QByteArray(" ") + kCarfishExe + " (deleted)")))
-            return true;
+        found = f.size() >= 2 && f.at(1).contains('x')
+                && (line.endsWith(QByteArray(" ") + kCarfishExe)
+                    || line.endsWith(QByteArray(" ") + kCarfishExe + " (deleted)"));
     }
-    return false;
+    ::free(raw);
+    ::fclose(maps);
+    return found;
 }
 
 QStringList ContactsAdaptor::GetContacts()
