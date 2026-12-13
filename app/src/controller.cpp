@@ -737,6 +737,10 @@ void Controller::startSession(carfish::Transport *transport)
         audio = new AudioSource;
         if (!m_audioDevice.isEmpty())
             audio->setDevice(m_audioDevice);
+        // No media while a phone call is up (its voice is on Bluetooth HFP).
+        audio->setCallActive(m_phone->hasCall());
+        connect(m_phone, &PhoneManager::callChanged, audio,
+                [this, audio] { audio->setCallActive(m_phone->hasCall()); });
     }
     // The session owns its streams; the car UI renderer (m_screen) stays ours.
     carfish::Session *session = new carfish::Session(transport, cfg, new CarVideoStream(m_screen, m_carQml),

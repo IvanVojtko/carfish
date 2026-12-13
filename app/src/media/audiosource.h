@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QStringList>
 #include <functional>
@@ -45,6 +46,14 @@ public:
     // session is already up, because new streams are re-adopted on every tick.
     bool start(const QString &device, int sampleRate, int channels, QString *error);
     void stop() override;
+    // A phone call is up (ringing, dialling, active or held). The call's voice
+    // goes over Bluetooth HFP, so like Android we play no media meanwhile:
+    // capture stops, playing players are paused and the phone's own volume and
+    // routing are left alone (holding the media step, re-pinning a record
+    // stream and resuming Spotify mid-call cut the call's audio in the car and
+    // left the capture dead after it). After the call, capture starts again if
+    // the car still wants media, and the paused players resume.
+    void setCallActive(bool active);
     bool isRunning() const { return m_pipeline != nullptr; }
     // The source actually captured (after resolving "@DEFAULT_MONITOR@").
     QString resolvedDevice() const { return m_device; }
@@ -64,11 +73,17 @@ private slots:
 
 private:
     static int onNewSample(GstAppSink *sink, void *self);
+    bool startCapture(QString *error); // start() minus the bookkeeping, for resume
+    void stopCapture();
+    void resumeCapture();              // m_resume: capture again after a call / a failed start
     bool buildPipeline(const QString &src, QString *error);
     void moveCaptureToMonitor();   // force our capture off the mic onto m_device
     void startPulseEvents();
     void stopPulseEvents();
     void teardownPipeline();
+    // m_stallWatch: restart the pipeline when it reports an error or delivers
+    // nothing (a killed PulseAudio stream fails silently otherwise).
+    void checkPipeline();
 
     // Loopback mode (reverse-engineered from cargadgetd):
     bool ensureCaptureSink(QString *monitor, QString *error); // create/find the capture sink
@@ -109,4 +124,14 @@ private:
     bool m_checkAgain = false; // another was requested meanwhile
     MainVolume m_volume;       // phone media volume held at the top while capturing
     QStringList m_pausedPlayers; // paused by us when the car took audio focus
+    QString m_startDevice;     // as passed to start(), for resumeCapture()
+    bool m_wanted = false;     // the car has given us media audio focus (start() .. stop())
+    bool m_callHold = false;   // a phone call is up: no capture
+    QTimer m_resume;           // capture again a moment after the call / after a failure
+    int m_resumeTries = 0;
+    QElapsedTimer m_callEnded;  // since the last call ended (invalid: none yet)
+    QTimer m_stallWatch;        // checkPipeline() while a pipeline runs
+    QElapsedTimer m_lastChunk;  // since the last PCM chunk (or the pipeline start)
+    int m_stallRestarts = 0;    // consecutive restarts without data in between
+    int m_chunksSinceStart = 0; // chunks from the current pipeline (while m_stallRestarts)
 };

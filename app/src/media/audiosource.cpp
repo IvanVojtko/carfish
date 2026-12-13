@@ -94,6 +94,9 @@ static QString hardwarePlaybackSink()
     return QStringLiteral("sink.primary_output");
 }
 
+// How long after a call ends media capture waits (see start()).
+static const int kAfterCallMs = 4000;
+
 AudioSource::AudioSource(QObject *parent)
     : carfish::AudioStream(parent)
 {
@@ -109,6 +112,10 @@ AudioSource::AudioSource(QObject *parent)
     m_recheck.setSingleShot(true);
     m_recheck.setInterval(60);
     connect(&m_recheck, &QTimer::timeout, this, &AudioSource::followActiveSink);
+    m_resume.setSingleShot(true);
+    connect(&m_resume, &QTimer::timeout, this, &AudioSource::resumeCapture);
+    m_stallWatch.setInterval(1000);
+    connect(&m_stallWatch, &QTimer::timeout, this, &AudioSource::checkPipeline);
 }
 
 AudioSource::~AudioSource()
@@ -119,9 +126,76 @@ AudioSource::~AudioSource()
 bool AudioSource::start(const QString &device, int sampleRate, int channels, QString *error)
 {
     stop();
-    ++s_startGen;
+    m_wanted = true;
+    m_startDevice = device;
     m_sampleRate = sampleRate;
     m_channels = channels;
+    if (m_callHold) {
+        // Some cars give media focus back while the call is still up (a Ford
+        // did, 12 s into one); Android plays nothing then, and neither do we.
+        emit log(tr("media audio: waiting for the phone call to end"));
+        return true;
+    }
+    if (m_callEnded.isValid() && m_callEnded.elapsed() < kAfterCallMs) {
+        // The car gives focus back as soon as the call ends (a Ford: 2 s
+        // later), while PulseAudio is still taking the call's routing down: a
+        // capture started now can lose its source and fall silent for good.
+        m_resumeTries = 0;
+        m_resume.start(int(kAfterCallMs - m_callEnded.elapsed()));
+        return true;
+    }
+    if (startCapture(error))
+        return true;
+    // e.g. PulseAudio too busy to answer pactl: don't leave the car without
+    // media for the rest of the session, try again shortly.
+    m_resumeTries = 0;
+    m_resume.start(2000);
+    return false;
+}
+
+void AudioSource::setCallActive(bool active)
+{
+    if (active == m_callHold)
+        return;
+    m_callHold = active;
+    m_resume.stop();
+    if (active) {
+        if (m_pipeline || m_loopback) {
+            stopCapture(); // pauses what plays; resumed after the call
+            emit log(tr("media audio: paused for the phone call"));
+        }
+        return;
+    }
+    m_callEnded.start();
+    if (m_wanted) {
+        // Give the phone a moment to leave its call routing (the volume route
+        // switches back from the call's), so the media step is held on the
+        // media route and not on the call's.
+        m_resumeTries = 0;
+        m_resume.start(kAfterCallMs);
+    }
+}
+
+void AudioSource::resumeCapture()
+{
+    if (!m_wanted || m_callHold || m_pipeline)
+        return;
+    QString error;
+    if (startCapture(&error)) {
+        emit log(tr("media audio: capturing %1 again").arg(m_device));
+        return;
+    }
+    if (++m_resumeTries == 1 || m_resumeTries % 10 == 0)
+        emit log(tr("media audio: capture failed (%1), trying again").arg(error));
+    if (m_resumeTries < 30)
+        m_resume.start(2000);
+}
+
+bool AudioSource::startCapture(QString *error)
+{
+    stopCapture();
+    ++s_startGen;
+    const QString device = m_startDevice;
     // Loopback mode: create a dedicated capture sink, redirect media into it,
     // and record its monitor. Otherwise capture the explicit device as given.
     m_loopback = (device == QLatin1String("@DEFAULT_MONITOR@") || device.isEmpty());
@@ -421,7 +495,11 @@ void AudioSource::releasePlayers()
     // Pause first; while the players stop, their streams stay on the silent
     // capture sink so the phone speaker does not blurt out the next second.
     const QStringList paused = playing ? pausePlayingPlayers() : QStringList();
-    m_pausedPlayers = paused; // resumed if the car gives audio focus back
+    // Resumed when we capture again (the car gives audio focus back, the call
+    // ends). Added to, not replaced: a call and a focus loss can both stop us.
+    for (const QString &name : paused)
+        if (!m_pausedPlayers.contains(name))
+            m_pausedPlayers << name;
     for (const QString &name : paused)
         emit log(QStringLiteral("media audio: paused %1").arg(name));
 
@@ -526,6 +604,9 @@ bool AudioSource::buildPipeline(const QString &src, QString *error)
         return false;
     }
     qCInfo(lcAudio) << "capturing" << src << sampleRate << "Hz" << channels << "ch";
+    m_lastChunk.start();
+    m_chunksSinceStart = 0;
+    m_stallWatch.start();
     // On this droid device PulseAudio ignores the requested monitor and binds the
     // capture to the hardware microphone (source.primary_input) — which is why the
     // car heard the mic. Force the stream back onto the monitor once PulseAudio has
@@ -648,6 +729,13 @@ void AudioSource::followActiveSink()
 
 void AudioSource::stop()
 {
+    m_wanted = false;
+    m_resume.stop();
+    stopCapture();
+}
+
+void AudioSource::stopCapture()
+{
     ++m_gen; // drop callbacks of pactl runs still in flight
     m_checkBusy = m_checkAgain = false;
     m_watch.stop();
@@ -663,11 +751,77 @@ void AudioSource::teardownPipeline()
 {
     m_onMonitor = false;
     m_captureIdx = -1;
+    m_stallWatch.stop();
     if (!m_pipeline)
         return;
     gst_element_set_state(m_pipeline, GST_STATE_NULL);
     gst_object_unref(m_pipeline);
     m_pipeline = nullptr;
+}
+
+void AudioSource::checkPipeline()
+{
+    if (!m_pipeline) {
+        m_stallWatch.stop();
+        return;
+    }
+    QString why;
+    if (GstBus *bus = gst_element_get_bus(m_pipeline)) {
+        while (GstMessage *msg = gst_bus_pop_filtered(bus, GST_MESSAGE_ERROR)) {
+            GError *err = nullptr;
+            gst_message_parse_error(msg, &err, nullptr);
+            if (why.isEmpty())
+                why = QString::fromUtf8(err ? err->message : "unknown error");
+            g_clear_error(&err);
+            gst_message_unref(msg);
+        }
+        gst_object_unref(bus);
+    }
+    // The monitor of our capture sink runs on, with silence when nothing
+    // plays: ~23 chunks a second. None for 3 s means the stream is dead
+    // (e.g. it sat on the phone call's source, which is gone now). An error
+    // restarts at once; a stall waits longer each time restarts don't help
+    // (3, 4, 5, 7, 11 .. 33 s).
+    if (why.isEmpty()) {
+        const qint64 patience = 3000 + (m_stallRestarts ? qMin<qint64>(30000, 1000LL << (m_stallRestarts - 1)) : 0);
+        if (m_lastChunk.elapsed() < patience)
+            return;
+        why = tr("no audio for %1 s").arg(m_lastChunk.elapsed() / 1000);
+    }
+    ++m_stallRestarts;
+    if (m_stallRestarts <= 3 || m_stallRestarts % 10 == 0) {
+        // What PulseAudio says about our stream, to learn why it stalled.
+        GstState state = GST_STATE_NULL;
+        gst_element_get_state(m_pipeline, &state, nullptr, 0);
+        QStringList stream;
+        int idx = -1;
+        QString src, corked;
+        const QStringList lines = pactl({QStringLiteral("list"), QStringLiteral("source-outputs")});
+        for (const QString &raw : lines) {
+            const QString l = raw.trimmed();
+            if (l.startsWith(QLatin1String("Source Output #"))) {
+                idx = l.midRef(15).toInt();
+                src.clear();
+                corked.clear();
+            } else if (l.startsWith(QLatin1String("Source:"))) {
+                src = l.mid(7).trimmed();
+            } else if (l.startsWith(QLatin1String("Corked:"))) {
+                corked = l.mid(7).trimmed();
+            } else if (l.startsWith(QLatin1String("application.name = ")) && l.contains(QLatin1String(kClientName))) {
+                stream << QStringLiteral("#%1 on source %2, corked %3").arg(idx).arg(src, corked);
+            }
+        }
+        emit log(tr("media audio: capture stalled (%1; pipeline %2; stream %3), restarting it")
+                     .arg(why, QString::fromLatin1(gst_element_state_get_name(state)),
+                          stream.isEmpty() ? tr("gone") : stream.join(QStringLiteral(", "))));
+    }
+    QString error;
+    if (!buildPipeline(m_device, &error)) {
+        // The old pipeline is gone too: fall back to a full restart, retried.
+        emit log(tr("media audio: capture restart failed (%1)").arg(error));
+        m_resumeTries = 0;
+        m_resume.start(2000);
+    }
 }
 
 int AudioSource::onNewSample(GstAppSink *sink, void *self)
@@ -690,6 +844,15 @@ int AudioSource::onNewSample(GstAppSink *sink, void *self)
 
 void AudioSource::handleChunk(const QByteArray &data, quint64 timestampUs)
 {
+    if (!m_pipeline)
+        return; // queued from a pipeline already torn down
+    m_lastChunk.start();
+    // A new pipeline delivers a few chunks even from a dead source: recovered
+    // only after ~1 s of steady audio (23 chunks/s).
+    if (m_stallRestarts && ++m_chunksSinceStart >= 24) {
+        emit log(tr("media audio: capture delivers again"));
+        m_stallRestarts = 0;
+    }
     // Loopback mode: only real media may reach the car. Until our capture is
     // verified on the monitor (droid starts it on the mic and can move it back
     // there later), or when nothing is playing into the capture sink, send
