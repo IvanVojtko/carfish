@@ -4,6 +4,13 @@ project(carfish C CXX) # C needed so CMAKE_C_COMPILER drives openh264's NEON asm
 set(CMAKE_CXX_STANDARD 17) # protobuf >= 22 / abseil
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Keep the build machine's paths (and with them its user name) out of the
+# binaries: __FILE__ in the generated protobuf code and in assertions would
+# otherwise carry the absolute source and build directories.
+add_compile_options(
+    "-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=app/"
+    "-ffile-prefix-map=${CMAKE_BINARY_DIR}/=build/")
+
 # DESKTOP_BUILD: build a headless binary on a regular Linux PC (no Silica,
 # no sailfishapp) to test the protocol and media pipeline against a fake HU.
 option(DESKTOP_BUILD "Headless host build for testing" OFF)
