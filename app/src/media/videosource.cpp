@@ -28,6 +28,12 @@ Q_LOGGING_CATEGORY(lcVideo, "aap.video")
 // droidcamsrc/droidvdec, so it cannot encode our CPU frames -- keep it last as
 // a nonfunctional fallback. v4l2h264enc is a kernel M2M HW encoder (system
 // memory) where present; the rest are software.
+//
+// Tested on a Jolla C2 (2026-12-12) against a fake head unit: droidvenc hands
+// out its buffer pool, but the MediaTek Codec2 encoder (c2.mtk.avc.encoder)
+// rejects the configuration (BAD_VALUE) for every color format tried (HAL
+// YV12, YUV420 flexible, planar), and with semi-planar (21) the phone froze
+// and needed a hard reboot. Do not force it on a phone in use.
 static const char *const kEncoders[][2] = {
     { "v4l2h264enc", "v4l2h264enc name=enc" },
     { "x264enc", "x264enc name=enc tune=zerolatency speed-preset=ultrafast byte-stream=true" },
