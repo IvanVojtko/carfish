@@ -99,6 +99,7 @@ set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
 add_executable(carfish
     src/main.cpp
+    src/crashlog.cpp
     src/controller.cpp
     src/apps/appregistry.cpp
     src/apps/mpriscontroller.cpp
