@@ -4,6 +4,72 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## 0.6.0 (2026-12-13)
+
+### New features
+- **A new car screen, laid out like Android Auto.** The map fills the
+  screen, and everything else floats over it as dark rounded cards: a slim
+  rail with the time and the apps, round map buttons, and a now-playing card
+  with the album art. It reflows for wide, tall and very wide (1920x640)
+  head units.
+- **Lane guidance.** When the route knows the lanes at the next turn, the
+  turn card shows them above the arrow: the lanes to use in white, the
+  others dimmed. Lane data comes from the routing server and exists only at
+  some junctions.
+- **Compact navigation cards.** The turn and trip cards are smaller and no
+  longer grow on tall screens such as the Ford's 1042x1080.
+- **More road ahead while navigating.** The car sits off-centre, clear of
+  the cards (and lower down in heading-up mode), as in Android Auto.
+- **Closer zoom while navigating:** street level in town, a step out at
+  higher speed. Zooming by hand pauses this for 30 seconds.
+- **Wired Android Auto on Honda head units.** A Honda (protocol 1.0) kept
+  its own screen until the phone sent its Bluetooth address; wired sessions
+  now send it. The phone also answers the car's Bluetooth pairing request
+  ([carfish-lib#58](https://github.com/IvanVojtko/carfish-lib/pull/58)) and
+  can import or generate its phone identity
+  ([carfish-lib#59](https://github.com/IvanVojtko/carfish-lib/pull/59)),
+  both contributed by [jdarowski](https://github.com/jdarowski).
+- **The running build is shown** on the main page, in the car's Settings
+  and in the log, so testers' logs say which version produced them.
+
+### Fixes
+- **Contact names in recent calls.** Recent calls in the car showed bare
+  numbers: the contacts helper refused every car session.
+- **The speed limit follows the road.** It stayed on the first value of the
+  drive (e.g. 50 km/h from town for the whole trip).
+- **Call audio no longer dies mid-call.** Some cars give media focus back
+  while a call is still up; Carfish now holds music until the call ends.
+- **Music after a call.** Media waits a few seconds after a call ends, and
+  a capture that falls silent restarts by itself instead of leaving the car
+  without music until the phone is reconnected.
+- **The phone's media volume is given back** after a session that ended
+  during a call or after the car's Bluetooth went away. Before, it stayed at
+  the top. (If yours is still stuck at maximum, set it once by hand.)
+- **No empty queue for Spotify.** Players that can't list their queue
+  (Android apps through Jolla's App Support) no longer show a queue button.
+- **No made-up track without a player:** the now-playing pane shows "No
+  music player open" until one opens.
+- **Music on non-English phones.** pactl's translated output kept music on
+  the phone's speaker; Carfish now reads it in the C locale (thanks
+  [hkirn](https://github.com/hkirn)).
+- **USB after a wireless attempt.** Stopping a wireless setup now drops its
+  Bluetooth link too: a Ford left with it set the phone up as a plain USB
+  device. If a car configures the phone without starting Android Auto for
+  10 seconds, Carfish replugs the USB connection by itself (up to 3 times).
+- **USB reconnects try for longer:** eight attempts over about two minutes
+  instead of three in 12 seconds, for cars that take a while after booting.
+- Very wide screens: the nav rail's buttons no longer overflow.
+- The map's corners are rounded like the other panes.
+
+### Under the hood
+- When joining the car's Wi-Fi fails ("No carrier"), the log says whether
+  the car's network is in range at all, to tell a car whose access point
+  never came up from a joining problem.
+- The crash log records the shutdown step, registers and callers, so
+  crashes without a backtrace can be traced.
+- Hardware video encoding was tried and isn't used: the phone's encoder
+  rejects the configuration. Video stays on the software encoder.
+
 ## 0.5.0 (2026-12-01)
 
 ### New features
