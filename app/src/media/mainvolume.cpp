@@ -7,7 +7,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLoggingCategory>
+#include <QCoreApplication>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QVariant>
 
 Q_LOGGING_CATEGORY(lcVolume, "aap.volume")
@@ -108,10 +110,42 @@ static void writeState(uint count, uint step)
         f.write(QByteArray::number(count) + ' ' + QByteArray::number(step) + '\n');
 }
 
+// Polls for the route a restore is waiting for (see restore()); one for the
+// whole app, since the session (and its MainVolume) may be gone by then.
+static QTimer *s_pending = nullptr;
+static int s_pendingTicks = 0;
+static bool tryRestoreLeftover();
+
+// Every 3 s for up to an hour: a long call, a car's Bluetooth going away.
+static void startPendingRestore()
+{
+    if (!QCoreApplication::instance())
+        return;
+    if (!s_pending) {
+        s_pending = new QTimer(QCoreApplication::instance());
+        s_pending->setInterval(3000);
+        QObject::connect(s_pending, &QTimer::timeout, [] {
+            if (tryRestoreLeftover() || ++s_pendingTicks >= 1200)
+                s_pending->stop();
+        });
+    }
+    s_pendingTicks = 0;
+    s_pending->start();
+}
+
+static void stopPendingRestore()
+{
+    if (s_pending)
+        s_pending->stop();
+}
+
 void MainVolume::boost()
 {
     if (m_boosted)
         return;
+    // A restore still waiting for its route: the step on disk is taken over
+    // below and given back by this boost's restore().
+    stopPendingRestore();
     QDBusConnection bus = pulseBus();
     uint count = 0, step = 0, high = 0;
     if (!readSteps(bus, &count, &step, &high))
@@ -159,25 +193,41 @@ void MainVolume::restore()
     if (readSteps(bus, &count, &step) && count == m_count) {
         setStep(bus, m_original);
         m_log = QStringLiteral("media volume: back to step %1/%2").arg(m_original).arg(count - 1);
+        QFile::remove(stateFile());
     } else {
-        m_log = QStringLiteral("media volume: route changed, left as is");
+        // Another route is current: a phone call (it has its own volume), or
+        // the car's Bluetooth just went away. The step can only be set on the
+        // current route, so keep it on disk and set it once the route is back;
+        // dropping it here left the phone's media volume at the top for good.
+        m_log = QStringLiteral("media volume: phone on another route, step %1/%2 is given back when it returns")
+                    .arg(m_original).arg(m_count - 1);
+        startPendingRestore();
     }
     qCInfo(lcVolume).noquote() << m_log;
-    QFile::remove(stateFile());
 }
 
-void MainVolume::restoreLeftover()
+// The step on disk, set if its route is current. True when nothing is left.
+static bool tryRestoreLeftover()
 {
     uint savedCount = 0, savedStep = 0;
     if (!readState(&savedCount, &savedStep))
-        return;
+        return true; // nothing to do
     QDBusConnection bus = pulseBus();
     uint count = 0, step = 0;
-    if (!readSteps(bus, &count, &step))
-        return; // PulseAudio not up yet: try again next start
-    if (count == savedCount && step != savedStep) {
+    if (!readSteps(bus, &count, &step) || count != savedCount)
+        return false; // PulseAudio not up yet, or the phone is on another route
+    if (step != savedStep) {
         setStep(bus, savedStep);
-        qCInfo(lcVolume) << "restored media volume step" << savedStep << "left by an unfinished session";
+        qCInfo(lcVolume) << "restored media volume step" << savedStep << "of" << count - 1;
     }
     QFile::remove(stateFile());
+    return true;
+}
+
+bool MainVolume::restoreLeftover()
+{
+    if (tryRestoreLeftover())
+        return true;
+    startPendingRestore(); // and on disk for the next start
+    return false;
 }
