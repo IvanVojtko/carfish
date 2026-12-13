@@ -17,6 +17,8 @@ Requires:   qt5-qtdeclarative-import-positioning
 Requires:   qt5-plugin-geoservices-osm
 Requires:   qt5-plugin-position-geoclue
 Recommends: geoclue-provider-hybris-binder
+# The car UI rounds its album art with OpacityMask.
+Requires:   qt5-qtgraphicaleffects
 # Phone (dialer) pane: contacts + recent calls + the voicecall-manager daemon.
 Requires:   voicecall-qt5
 Requires:   libcommhistory-qt5

@@ -1,14 +1,16 @@
 import QtQuick 2.6
 import QtPositioning 5.0
+import QtGraphicalEffects 1.0
 
 // The UI projected to the head unit. Plain QtQuick (no Silica): it renders
 // offscreen at the car's resolution (CarScreen sizes this root to the
 // negotiated content rect) and receives the car's touch events.
 //
-// Layout mirrors Android Auto's split screen: a navigation rail, a large map
-// pane and a "now playing" pane, plus a status bar. It reflows between
-// landscape and portrait from the aspect ratio alone, so the same scene works
-// on a wide dashboard or a tall portrait head unit.
+// Layout follows Android Auto's: a full-screen map under floating dark cards
+// (a navigation rail, map buttons, turn / trip cards and a "now playing"
+// card). It reflows between landscape and portrait from the aspect ratio
+// alone, so the same scene works on a wide dashboard or a tall portrait head
+// unit.
 Rectangle {
     id: root
 
@@ -130,23 +132,40 @@ Rectangle {
     // then never updated when the dependency changes, which leaves the derived
     // sizes stuck (seen as NaN) and every pane zero-sized. `root.pad` tracks
     // correctly. Keep the prefix on every internal reference below.
+    // One lane arrow (TileMap.nextLanes shapes) into a w x h lane icon: a
+    // stem from the bottom centre that bends the way the lane goes.
+    function drawLaneArrow(ctx, w, h, shape, col) {
+        var lw = Math.max(2, w * 0.13), hd = w * 0.3
+        var cx = w * 0.5, by = h * 0.97
+        var pts
+        switch (shape) {
+        case 2: pts = [[cx, by], [cx, h * 0.55], [w * 0.2, h * 0.16]]; break           // slight left
+        case 3: pts = [[cx, by], [cx, h * 0.55], [w * 0.8, h * 0.16]]; break           // slight right
+        case 4: pts = [[cx, by], [cx, h * 0.42], [w * 0.06, h * 0.42]]; break          // left
+        case 5: pts = [[cx, by], [cx, h * 0.42], [w * 0.94, h * 0.42]]; break          // right
+        case 6: pts = [[cx, by], [cx, h * 0.34], [w * 0.1, h * 0.7]]; break            // sharp left
+        case 7: pts = [[cx, by], [cx, h * 0.34], [w * 0.9, h * 0.7]]; break            // sharp right
+        case 8: pts = [[w * 0.7, by], [w * 0.7, h * 0.2], [w * 0.26, h * 0.2], [w * 0.26, h * 0.62]]; break // u-turn left
+        case 9: pts = [[w * 0.3, by], [w * 0.3, h * 0.2], [w * 0.74, h * 0.2], [w * 0.74, h * 0.62]]; break // u-turn right
+        default: pts = [[cx, by], [cx, h * 0.05]]                                      // straight / none
+        }
+        var n = pts.length, ax = pts[n - 1][0], ay = pts[n - 1][1]
+        var ang = Math.atan2(ay - pts[n - 2][1], ax - pts[n - 2][0])
+        // stop the stem short of the tip so the head stays sharp
+        var sx = ax - Math.cos(ang) * hd * 0.8, sy = ay - Math.sin(ang) * hd * 0.8
+        ctx.strokeStyle = col; ctx.fillStyle = col
+        ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.lineJoin = "round"
+        ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1])
+        for (var i = 1; i < n - 1; i++) ctx.lineTo(pts[i][0], pts[i][1])
+        ctx.lineTo(sx, sy); ctx.stroke()
+        ctx.beginPath(); ctx.moveTo(ax, ay)
+        ctx.lineTo(ax - Math.cos(ang - 0.6) * hd, ay - Math.sin(ang - 0.6) * hd)
+        ctx.lineTo(ax - Math.cos(ang + 0.6) * hd, ay - Math.sin(ang + 0.6) * hd)
+        ctx.closePath(); ctx.fill()
+    }
+
     readonly property bool landscape: width >= height
     readonly property real unit: Math.min(width, height)
-    // Slimmer nav rail so the map/content gets more room (Android Auto keeps its
-    // chrome thin). On very wide screens (wider than 2:1, e.g. an MG/SAIC head
-    // unit showing a 1920x640 strip) 11 % of the width is far too thick for the
-    // height, so the rail is capped at 22 % of the height there; 16:9 and
-    // narrower screens keep 11 % of the width.
-    readonly property real railT: Math.round(root.landscape ? Math.min(width * 0.11, height * 0.22)
-                                                            : height * 0.1)
-    // Nav rail buttons: 72 % of the rail's thickness, but never so big that the
-    // five of them (plus spacing) overflow the rail's length. On the 1920x640
-    // strip they did: the top and bottom buttons were cut off, which looked
-    // like the car's own UI covering ours.
-    readonly property int navCount: navModel.count
-    readonly property real navGap: root.landscape ? root.pad * 1.3 : root.pad
-    readonly property real navBtn: Math.round(Math.min(root.railT * 0.72,
-        ((root.landscape ? height : width) - 2 * root.pad - (root.navCount - 1) * root.navGap) / root.navCount))
     readonly property real pad: Math.round(root.unit * 0.025)
     readonly property real rad: Math.round(root.unit * 0.03)
     // Smallest comfortable touch target, in head-unit pixels (~160 dpi panels).
@@ -159,12 +178,37 @@ Rectangle {
     readonly property bool rhd: typeof carScreen !== "undefined" && !!carScreen
                                 && carScreen.rightHandDrive === true
 
-    // content box (next to / above the rail)
-    readonly property real cx: root.landscape && !root.rhd ? root.railT : 0
-    readonly property real cw: root.landscape ? width - root.railT : width
-    readonly property real ch: root.landscape ? height : height - root.railT
+    // --- layout ---
+    // The map fills the whole screen; everything else floats over it as dark
+    // rounded cards: a slim rail pill at the edge (left, or bottom in
+    // portrait), a column of round map buttons beside it, and the now-playing
+    // card on the far side.
+    //
+    // The rail's thickness: thin like Android Auto's, but never below a
+    // comfortable touch size (800x480 head units). Capped by the height on
+    // very wide screens (e.g. a 1920x640 strip).
+    readonly property real railT: Math.round(root.landscape
+        ? Math.max(root.touch * 1.4, Math.min(width * 0.075, height * 0.16))
+        : Math.max(root.touch * 1.4, height * 0.085))
+    readonly property real railGap: Math.round(root.pad * 0.6)   // rail pill to the screen edge
+    readonly property real railX: root.landscape ? (root.rhd ? width - root.railGap - root.railT : root.railGap)
+                                                 : root.railGap
+    readonly property real railY: root.landscape ? root.railGap : height - root.railGap - root.railT
+    readonly property real railW: root.landscape ? root.railT : width - root.railGap * 2
+    readonly property real railH: root.landscape ? height - root.railGap * 2 : root.railT
+    // Rail buttons: the main apps (coloured), then apps + settings at the far end.
+    readonly property int navCount: navModel.count + 2
+    readonly property real navGap: Math.round(root.pad * 0.7)
+    readonly property real clockL: Math.round(root.railT * (root.landscape ? 0.62 : 1.1)) // the clock's share of the rail
+    readonly property real navBtn: Math.round(Math.min(root.railT * 0.7,
+        ((root.landscape ? root.railH : root.railW) - root.clockL - root.pad * 2
+         - (root.navCount + 1) * root.navGap) / root.navCount))
 
-    // content fills the whole box now that there's no status bar
+    // content box (beside / above the rail): the other panes (apps, phone,
+    // settings, search) fill it.
+    readonly property real cx: root.landscape && !root.rhd ? root.railX + root.railT : 0
+    readonly property real cw: root.landscape ? (root.rhd ? root.railX : width - root.cx) : width
+    readonly property real ch: root.landscape ? height : root.railY
     readonly property real sx: root.cx + root.pad
     readonly property real sy: root.pad
     readonly property real sw: root.cw - root.pad * 2
@@ -174,33 +218,51 @@ Rectangle {
     // app launcher, "phone" the phone screen, "settings" the car settings.
     readonly property bool onDash: activeApp === "maps" || activeApp === "media"
 
-    // Map dominates (like Android Auto); the now-playing pane is a thin strip.
-    readonly property real mapSplit: 0.76
-    // ...but wide enough for three touch-sized transport buttons on small screens.
+    // The now-playing card: a column on the far side (landscape) or a strip
+    // above the rail (portrait); wide enough for its buttons on small screens.
     readonly property real medMinW: Math.round(root.touch * 4.4)
-    readonly property real mapW: root.landscape ? Math.round(Math.min(root.sw * root.mapSplit - root.pad / 2,
-                                                                     root.sw - root.pad - root.medMinW))
-                                                : root.sw
-    readonly property real mapH: root.landscape ? root.sh : Math.round(root.sh * root.mapSplit - root.pad / 2)
-    readonly property real medX: root.landscape ? (root.rhd ? root.sx : root.sx + root.mapW + root.pad) : root.sx
-    readonly property real medY: root.landscape ? root.sy : root.sy + root.mapH + root.pad
-    readonly property real medW: root.landscape ? root.sw - root.mapW - root.pad : root.sw
-    readonly property real medH: root.landscape ? root.sh : root.sh - root.mapH - root.pad
+    readonly property real medW: root.landscape ? Math.round(Math.max(root.medMinW, root.sw * 0.3)) : root.sw
+    readonly property real medH: root.landscape ? root.sh
+                                                : Math.round(Math.max(root.touch * 2.4, root.sh * 0.19))
+    readonly property real medX: root.landscape ? (root.rhd ? root.sx : root.sx + root.sw - root.medW) : root.sx
+    readonly property real medY: root.landscape ? root.sy : root.sy + root.sh - root.medH
+
+    // The part of the map no card covers. Map overlays (turn card, buttons,
+    // trip card) are laid out inside it and the car is kept at its centre.
+    // Expanded (full-screen map), music shrinks to a bar along the bottom.
+    readonly property real freeX: root.mapExpanded || !root.landscape ? root.cx
+                                  : (root.rhd ? root.medX + root.medW : root.cx)
+    readonly property real freeW: root.mapExpanded || !root.landscape ? root.cw
+                                  : (root.rhd ? root.cx + root.cw - root.freeX : root.medX - root.freeX)
+    readonly property real freeY: 0
+    readonly property real freeH: root.mapExpanded ? root.sy + root.sh - root.minibarH
+                                                   : (root.landscape ? height : root.medY)
 
     // --- theme (night mode comes from the HU's sensor, via CarScreen) ---
-    readonly property bool night: carScreen.nightMode
-    readonly property color bg:       night ? "#0b0f14" : "#e9eef3"
-    readonly property color surface:  night ? "#161d27" : "#ffffff"
-    readonly property color surface2: night ? "#202a37" : "#dde6ef"
+    // themeOverride: preview stills only (0 day, 1 night); -1 follows the car.
+    property int themeOverride: -1
+    readonly property bool night: root.themeOverride >= 0 ? root.themeOverride === 1 : carScreen.nightMode
+    readonly property color bg:       night ? "#07090c" : "#e9eef3"
+    readonly property color surface:  night ? "#14181d" : "#ffffff"
+    readonly property color surface2: night ? "#222830" : "#dde6ef"
     readonly property color fg:       night ? "#eef3f8" : "#0b1620"
-    readonly property color dim:      night ? "#90a4b8" : "#5a6b7b"
+    readonly property color dim:      night ? "#94a1ae" : "#5a6b7b"
     readonly property color accent:   "#4c8dff"
     readonly property color accent2:  "#34c759"
+    // The chrome floating over the map stays dark in both themes (like
+    // Android Auto): it reads on light and dark tiles alike.
+    readonly property color chrome:    "#f20e1114"
+    readonly property color chromeBtn: "#f21a1f25"
+    readonly property color chromeFg:  "#f2f5f8"
+    readonly property color chromeDim: "#9aa6b2"
+    readonly property color turnGreen: "#17704a"
+    readonly property color etaGreen:  "#62e394"
+    readonly property color playCyan:  "#3fd4ef"
 
     // --- interactive state ---
     property string activeApp: "maps"
     // Whether the music player is playing (false with no player open).
-    readonly property bool playing: hasMedia && media.playing
+    readonly property bool playing: hasMedia && root.mediaSrc.playing
     // Tap the map to expand it full-screen (media collapses to a bottom
     // minibar); tap the minibar to return to split view (Android Auto style).
     property bool mapExpanded: false
@@ -282,7 +344,9 @@ Rectangle {
 
     // Live media backend (MPRIS), exposed by CarScreen as `media`. Falls back to
     // placeholder content when no player is present.
-    readonly property bool hasMedia: (typeof media !== "undefined") && !!media && media.hasPlayer
+    // A preview still can hand in a sample player instead (mediaSrc).
+    property var mediaSrc: (typeof media !== "undefined") ? media : null
+    readonly property bool hasMedia: !!root.mediaSrc && root.mediaSrc.hasPlayer
 
     color: bg
 
@@ -491,89 +555,140 @@ Rectangle {
                     ctx.lineTo(w * 0.5, h * 0.5);
                     ctx.lineTo(w * 0.64, h * 0.60);
                     ctx.stroke();
+                } else if (name === "plus" || name === "minus") {
+                    ctx.beginPath();
+                    ctx.moveTo(w * 0.24, h * 0.5); ctx.lineTo(w * 0.76, h * 0.5);
+                    if (name === "plus") { ctx.moveTo(w * 0.5, h * 0.24); ctx.lineTo(w * 0.5, h * 0.76); }
+                    ctx.stroke();
+                } else if (name === "search") {
+                    ctx.beginPath();
+                    ctx.arc(w * 0.44, h * 0.44, w * 0.24, 0, 2 * Math.PI);
+                    ctx.moveTo(w * 0.62, h * 0.62); ctx.lineTo(w * 0.82, h * 0.82);
+                    ctx.stroke();
+                } else if (name === "close") {
+                    ctx.beginPath();
+                    ctx.moveTo(w * 0.28, h * 0.28); ctx.lineTo(w * 0.72, h * 0.72);
+                    ctx.moveTo(w * 0.72, h * 0.28); ctx.lineTo(w * 0.28, h * 0.72);
+                    ctx.stroke();
                 }
             }
         }
     }
 
     // --------------------------------------------------------- navigation rail
+    // A dark pill floating at the screen edge: the time, the main apps as
+    // coloured circles (a ring marks the open one), then the app launcher and
+    // settings at the far end.
+    ListModel {
+        id: navModel
+        ListElement { key: "maps"; icon: "maps"; tint: "#2fae6e" }
+        ListElement { key: "media"; icon: "media"; tint: "#f26b3a" }
+        ListElement { key: "phone"; icon: "phone"; tint: "#3b82f6" }
+    }
+    function openApp(key) {
+        root.activeApp = key
+        if (key === "maps") root.mapExpanded = true       // focus the map
+        else if (key === "media") root.mapExpanded = false // split, show now-playing
+    }
     Rectangle {
         id: rail
-        color: root.surface
-        x: root.landscape && root.rhd ? root.width - root.railT : 0
-        y: root.landscape ? 0 : root.height - root.railT
-        width: root.landscape ? root.railT : root.width
-        height: root.landscape ? root.height : root.railT
+        x: root.railX; y: root.railY; width: root.railW; height: root.railH
+        radius: Math.round(root.railT * 0.36)
+        color: root.chrome
+        z: 50
 
-        ListModel {
-            id: navModel
-            ListElement { key: "maps"; icon: "maps" }
-            ListElement { key: "media"; icon: "media" }
-            ListElement { key: "phone"; icon: "phone" }
-            ListElement { key: "apps"; icon: "apps" }
-            ListElement { key: "settings"; icon: "settings" }
+        // The time (the head unit often has its own, but it may be hidden).
+        Text {
+            id: clockText
+            property date now: new Date()
+            Timer { interval: 10000; running: true; repeat: true; onTriggered: clockText.now = new Date() }
+            x: root.landscape ? (parent.width - width) / 2 : (root.clockL - width) / 2 + root.pad * 0.5
+            y: root.landscape ? (root.clockL - height) / 2 + root.pad * 0.5 : (parent.height - height) / 2
+            color: root.chromeFg; font.bold: true
+            font.pixelSize: Math.round(root.railT * (root.landscape ? 0.24 : 0.3))
+            text: Qt.formatTime(now, "H:mm")
+        }
+
+        Component {
+            id: railButton
+            Item {
+                id: rb
+                property string key: ""
+                property string icon: ""
+                property color tint: "transparent"
+                readonly property bool active: root.activeApp === key
+                width: root.navBtn; height: width
+                // The open app: a ring around its circle.
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width + Math.max(4, parent.width * 0.14); height: width; radius: width / 2
+                    color: "transparent"
+                    border.width: Math.max(2, Math.round(parent.width * 0.045))
+                    border.color: rb.active ? root.chromeFg : "transparent"
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: Math.round(parent.width * 0.04)
+                    radius: width / 2
+                    color: rb.tint.a > 0 ? rb.tint : (rb.active ? "#3a434e" : "transparent")
+                    opacity: rbArea.pressed ? 0.7 : 1
+                }
+                Loader {
+                    id: rbIcon
+                    anchors.centerIn: parent
+                    width: parent.width * 0.52; height: width
+                    sourceComponent: iconPainter
+                }
+                Binding { target: rbIcon.item; property: "name"; value: rb.icon }
+                Binding { target: rbIcon.item; property: "col"; value: rb.tint.a > 0 ? "white" : root.chromeFg }
+                MouseArea { id: rbArea; anchors.fill: parent; onClicked: root.openApp(rb.key) }
+            }
         }
 
         Grid {
-            anchors.centerIn: parent
+            id: railMain
             columns: root.landscape ? 1 : navModel.count
             rows: root.landscape ? navModel.count : 1
             // Right-hand drive: Maps nearest the driver on a bottom rail too.
             layoutDirection: root.rhd ? Qt.RightToLeft : Qt.LeftToRight
-            columnSpacing: root.navGap
-            rowSpacing: root.navGap
+            columnSpacing: root.navGap * 1.4
+            rowSpacing: root.navGap * 1.4
+            x: root.landscape ? (parent.width - width) / 2 : root.clockL + root.pad
+            y: root.landscape ? root.clockL + root.pad : (parent.height - height) / 2
             Repeater {
                 model: navModel
-                Rectangle {
-                    width: root.navBtn
-                    height: width
-                    radius: width * 0.28
-                    color: root.activeApp === key ? root.accent : "transparent"
-                    Loader {
-                        id: navIcon
-                        anchors.centerIn: parent
-                        width: parent.width * 0.56
-                        height: width
-                        sourceComponent: iconPainter
-                        onLoaded: item.name = icon
-                    }
-                    Binding {
-                        target: navIcon.item; property: "col"
-                        value: root.activeApp === key ? "white" : root.dim
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            root.activeApp = key
-                            if (key === "maps") root.mapExpanded = true       // focus the map
-                            else if (key === "media") root.mapExpanded = false // split, show now-playing
-                        }
-                    }
+                Loader {
+                    sourceComponent: railButton
+                    onLoaded: { item.key = key; item.icon = icon; item.tint = tint }
                 }
+            }
+        }
+        Grid {
+            id: railEnd
+            columns: root.landscape ? 1 : 2
+            rows: root.landscape ? 2 : 1
+            columnSpacing: root.navGap
+            rowSpacing: root.navGap
+            x: root.landscape ? (parent.width - width) / 2 : parent.width - width - root.pad
+            y: root.landscape ? parent.height - height - root.pad : (parent.height - height) / 2
+            Loader {
+                sourceComponent: railButton
+                onLoaded: { item.key = "apps"; item.icon = "apps" }
+            }
+            Loader {
+                sourceComponent: railButton
+                onLoaded: { item.key = "settings"; item.icon = "settings" }
             }
         }
     }
 
-    // (No top status bar: the head unit shows the clock itself, and night mode
-    // follows the car's sensor. The content fills the whole area.)
-
     // ---------------------------------------------------------------- map pane
-    Rectangle {
+    // The map fills the screen behind everything. Its overlays live in mapUi,
+    // the part no card covers, and the car is kept at that part's centre.
+    Item {
         id: mapPane
         visible: root.onDash
-        // Right-hand drive: the map hugs the rail on the right.
-        x: root.rhd ? root.sx + root.sw - width : root.sx
-        y: root.sy
-        width: root.mapExpanded ? root.sw : root.mapW
-        // Full-screen: the map fills the area but leaves a strip at the bottom for
-        // the now-playing status bar, so the music bar sits UNDER the map rather
-        // than overlapping it.
-        height: root.mapExpanded ? root.sh - root.minibarH - root.pad : root.mapH
-        radius: root.rad
-        color: root.surface2
-        clip: true
-        Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
-        Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
+        anchors.fill: parent
 
         // Live OSM map: the self-contained TileMap (tiles + GPS + Nominatim
         // search + OSRM routing). QtLocation's osm plugin fails to load on this
@@ -584,207 +699,326 @@ Rectangle {
             source: Qt.resolvedUrl("TileMap.qml")
             onStatusChanged: root.mlog("map status=" + status + (status === Loader.Error ? " ERROR" : ""))
         }
-        Binding { target: realMap.item; property: "cornerRadius"; value: root.rad; when: realMap.status === Loader.Ready }
-        // Tap anywhere on the map (in split view) to expand it full-screen.
+        // Where the car sits in the free area. Navigating, like Android Auto:
+        // two thirds across, clear of the turn and trip cards at the driver's
+        // edge, and (heading-up) lower down, so more of the road ahead shows.
+        // Fixed fractions, not the cards' edges: those change with the text.
+        readonly property real carFx: !root.navigating ? 0.5 : (root.rhd ? 0.32 : 0.68)
+        readonly property real carFy: root.navigating && root.navMap && root.navMap.headingUp ? 0.64 : 0.5
+        Binding { target: realMap.item; property: "focusX"; when: realMap.status === Loader.Ready
+                  value: Math.round(root.freeX + root.freeW * mapPane.carFx - root.width / 2) }
+        Binding { target: realMap.item; property: "focusY"; when: realMap.status === Loader.Ready
+                  value: Math.round(root.freeY + root.freeH * mapPane.carFy - root.height / 2) }
+        Binding { target: realMap.item; property: "night"; value: root.night; when: realMap.status === Loader.Ready }
+        // "© OpenStreetMap" in the free area's bottom corner, under the speed badge.
+        Binding { target: realMap.item; property: "creditRightMargin"; when: realMap.status === Loader.Ready
+                  value: Math.round(root.width - root.freeX - root.freeW + root.pad) }
+        Binding { target: realMap.item; property: "creditVMargin"; when: realMap.status === Loader.Ready
+                  value: Math.round(root.height - root.freeY - root.freeH + root.pad * 0.3) }
+        // Tap the map (in split view) to expand it full-screen.
         MouseArea {
             anchors.fill: parent
             enabled: !root.mapExpanded
             onClicked: root.mapExpanded = true
         }
-        // search bar (shown when not navigating)
-        Rectangle {
-            visible: !root.navigating
-            x: root.rhd ? parent.width - width - root.pad : root.pad
-            y: root.pad
-            width: Math.min(parent.width - root.pad * 2, root.unit * 0.46)
-            height: Math.round(root.unit * 0.082)
-            radius: height / 2
-            color: root.surface
-            Row {
-                anchors.left: parent.left; anchors.leftMargin: parent.height * 0.42
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: parent.height * 0.32
-                Canvas {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.parent.height * 0.44; height: width
-                    renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
-                    onPaint: {
-                        var ctx = getContext("2d"); ctx.reset(); var w = width, h = height;
-                        ctx.strokeStyle = root.dim; ctx.lineWidth = Math.max(2, w * 0.1); ctx.lineCap = "round";
-                        ctx.beginPath(); ctx.arc(w * 0.42, h * 0.42, w * 0.3, 0, 2 * Math.PI); ctx.stroke();
-                        ctx.beginPath(); ctx.moveTo(w * 0.64, h * 0.64); ctx.lineTo(w * 0.9, h * 0.9); ctx.stroke();
+
+        Item {
+            id: mapUi
+            x: root.freeX; y: root.freeY; width: root.freeW; height: root.freeH
+            Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
+            Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
+
+            // Round map buttons in a column at the driver's edge; the cards
+            // (search / turn / trip) start to the right of it.
+            readonly property real btn: Math.round(Math.max(root.unit * 0.085, root.touch))
+            readonly property real colX: root.rhd ? width - root.pad - btn : root.pad
+            readonly property real cardX: root.rhd ? root.pad : root.pad * 2 + btn
+            readonly property real cardMaxW: width - btn - root.pad * 3
+            // Turn and trip cards: compact like Android Auto's. Sized from the
+            // screen's short side, but capped, so a tall screen (the Ford's
+            // 1042x1080) doesn't blow them up.
+            readonly property real navU: Math.min(root.unit, 760)
+            readonly property real navPad: Math.round(navU * 0.02)
+            readonly property real navRad: Math.round(navU * 0.028)
+
+            Component {
+                id: mapButton
+                Rectangle {
+                    id: mb
+                    property string icon: ""
+                    signal tapped()
+                    width: mapUi.btn; height: width; radius: width / 2
+                    color: mbArea.pressed ? "#2b323b" : root.chromeBtn
+                    Loader {
+                        anchors.centerIn: parent
+                        width: parent.width * 0.5; height: width
+                        sourceComponent: iconPainter
+                        onLoaded: { item.name = mb.icon; item.col = root.chromeFg }
                     }
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: root.dim; font.pixelSize: parent.parent.height * 0.34
-                    text: "Search destination"
+                    MouseArea { id: mbArea; anchors.fill: parent; onClicked: mb.tapped() }
                 }
             }
-            MouseArea { anchors.fill: parent; onClicked: { root.searching = true; root.mapExpanded = true } }
-        }
 
-        // Map controls live on the LEFT edge (like Google Maps), stacked below the
-        // search pill / turn card so they never overlap it. With right-hand
-        // drive everything here mirrors (LayoutMirroring flips each control's
-        // anchors), so the controls sit on the driver's side.
-        readonly property real ctrlTop: root.pad + Math.round(root.unit * 0.12) + root.pad
-
-        // traffic toggle: shown only when a TomTom key is configured.
-        // Flips the live traffic overlay on/off; the Controller persists the state.
-        Rectangle {
-            id: trafficBtn
-            LayoutMirroring.enabled: root.rhd
-            visible: typeof carScreen !== "undefined" && carScreen && carScreen.trafficKey !== ""
-            property bool on: visible && carScreen.trafficEnabled
-            anchors.left: parent.left; anchors.top: parent.top
-            anchors.leftMargin: root.pad; anchors.topMargin: mapPane.ctrlTop
-            width: Math.round(Math.max(root.unit * 0.07, root.touch)); height: width; radius: width * 0.28
-            color: on ? root.accent : root.surface
-            Canvas {
-                anchors.centerIn: parent
-                width: parent.width * 0.5; height: parent.height * 0.62
-                renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
-                property bool on: trafficBtn.on
-                onOnChanged: requestPaint()
-                onPaint: {
-                    var ctx = getContext("2d"); ctx.reset(); var w = width, h = height
-                    ctx.strokeStyle = trafficBtn.on ? "white" : root.dim
-                    ctx.lineWidth = Math.max(1.5, w * 0.1)
-                    ctx.strokeRect(w * 0.2, 0, w * 0.6, h) // light housing
-                    var cx = w * 0.5, r = w * 0.12
-                    var cols = trafficBtn.on ? ["#ff3b30", "#ffcc00", "#34c759"]
-                                             : [root.dim, root.dim, root.dim]
-                    for (var i = 0; i < 3; i++) {
-                        ctx.beginPath(); ctx.fillStyle = cols[i]
-                        ctx.arc(cx, h * (0.22 + i * 0.28), r, 0, 2 * Math.PI); ctx.fill()
-                    }
-                }
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: if (typeof carScreen !== "undefined" && carScreen)
-                               carScreen.trafficEnabled = !carScreen.trafficEnabled
-            }
-        }
-
-        // compass toggle (left edge, below traffic): switches the map between
-        // north-up (fixed) and heading-up (rotates with the car), like Google
-        // Maps. The needle rotates to point to actual north on screen.
-        Rectangle {
-            id: compassBtn
-            LayoutMirroring.enabled: root.rhd
-            visible: root.navMap !== null
-            property real mapRot: (root.navMap && root.navMap.headingUp) ? -root.navMap._dispHeading : 0
-            property bool headingUp: root.navMap ? root.navMap.headingUp : false
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.leftMargin: root.pad
-            // sit below the traffic button when it's showing, else at the top control row.
-            anchors.topMargin: mapPane.ctrlTop + (trafficBtn.visible ? trafficBtn.height + root.pad : 0)
-            width: Math.round(Math.max(root.unit * 0.07, root.touch)); height: width; radius: width / 2
-            color: root.surface
-            Canvas {
-                id: compassFace
-                anchors.centerIn: parent
-                width: parent.width * 0.74; height: width
-                renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
-                rotation: compassBtn.mapRot
-                Behavior on rotation { RotationAnimation { duration: 220; direction: RotationAnimation.Shortest } }
-                property bool hu: compassBtn.headingUp
-                onHuChanged: requestPaint()
-                onPaint: {
-                    var ctx = getContext("2d"); ctx.reset()
-                    var w = width, h = height, cx = w / 2, cy = h / 2
-                    // north half (red), south half (grey) needle
-                    ctx.beginPath(); ctx.moveTo(cx, h * 0.08); ctx.lineTo(w * 0.72, cy); ctx.lineTo(w * 0.28, cy)
-                    ctx.closePath(); ctx.fillStyle = "#ff3b30"; ctx.fill()
-                    ctx.beginPath(); ctx.moveTo(cx, h * 0.92); ctx.lineTo(w * 0.72, cy); ctx.lineTo(w * 0.28, cy)
-                    ctx.closePath(); ctx.fillStyle = root.dim; ctx.fill()
-                }
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: if (typeof carScreen !== "undefined" && carScreen)
-                               carScreen.mapHeadingUp = !carScreen.mapHeadingUp
-            }
-        }
-
-        // current speed (bottom-right), like Google Maps: a round badge with the
-        // live GPS speed. Hidden until we have a valid fix.
-        Rectangle {
-            id: speedBadge
-            LayoutMirroring.enabled: root.rhd
-            visible: root.navMap !== null && root.navMap.speedKmh >= 0
-            anchors.right: parent.right; anchors.bottom: parent.bottom
-            anchors.margins: root.pad
-            width: Math.round(root.unit * 0.11); height: width; radius: width / 2
-            // Over the posted limit: the badge turns red.
-            readonly property bool speeding: root.navMap !== null && root.navMap.speedLimit > 0
-                                             && !root.navMap.speedLimitInferred
-                                             && root.navMap.speedKmh > root.navMap.speedLimit
-            color: speeding ? "#e5392f" : root.surface
-            border.width: Math.max(1, Math.round(width * 0.04)); border.color: speeding ? "#e5392f" : root.dim
             Column {
-                anchors.centerIn: parent; spacing: 0
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: root.navMap ? root.navMap.speedKmh : 0
-                    color: speedBadge.speeding ? "white" : root.fg
-                    font.bold: true; font.pixelSize: Math.round(speedBadge.width * 0.4)
+                id: mapButtons
+                x: mapUi.colX; y: root.pad
+                spacing: root.pad * 0.6
+                // traffic toggle: shown only when a TomTom key is configured.
+                // Flips the live traffic overlay on/off; the Controller persists it.
+                Rectangle {
+                    id: trafficBtn
+                    visible: typeof carScreen !== "undefined" && carScreen && carScreen.trafficKey !== ""
+                    property bool on: visible && carScreen.trafficEnabled
+                    width: mapUi.btn; height: width; radius: width / 2
+                    color: on ? root.accent : root.chromeBtn
+                    Canvas {
+                        anchors.centerIn: parent
+                        width: parent.width * 0.42; height: parent.height * 0.54
+                        renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
+                        property bool on: trafficBtn.on
+                        onOnChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d"); ctx.reset(); var w = width, h = height
+                            ctx.strokeStyle = "white"
+                            ctx.lineWidth = Math.max(1.5, w * 0.1)
+                            ctx.strokeRect(w * 0.2, 0, w * 0.6, h) // light housing
+                            var cx = w * 0.5, r = w * 0.12
+                            var cols = trafficBtn.on ? ["#ff3b30", "#ffcc00", "#34c759"]
+                                                     : [root.chromeDim, root.chromeDim, root.chromeDim]
+                            for (var i = 0; i < 3; i++) {
+                                ctx.beginPath(); ctx.fillStyle = cols[i]
+                                ctx.arc(cx, h * (0.22 + i * 0.28), r, 0, 2 * Math.PI); ctx.fill()
+                            }
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: if (typeof carScreen !== "undefined" && carScreen)
+                                       carScreen.trafficEnabled = !carScreen.trafficEnabled
+                    }
                 }
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "km/h"; color: speedBadge.speeding ? "#ffe1de" : root.dim
-                    font.pixelSize: Math.round(speedBadge.width * 0.18)
+                // compass: switches the map between north-up and heading-up
+                // (rotates with the car); the needle points to north on screen.
+                Rectangle {
+                    id: compassBtn
+                    visible: root.navMap !== null
+                    property real mapRot: (root.navMap && root.navMap.headingUp) ? -root.navMap._dispHeading : 0
+                    width: mapUi.btn; height: width; radius: width / 2
+                    color: root.chromeBtn
+                    Canvas {
+                        id: compassFace
+                        anchors.centerIn: parent
+                        width: parent.width * 0.62; height: width
+                        renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
+                        rotation: compassBtn.mapRot
+                        Behavior on rotation { RotationAnimation { duration: 220; direction: RotationAnimation.Shortest } }
+                        onPaint: {
+                            var ctx = getContext("2d"); ctx.reset()
+                            var w = width, h = height, cx = w / 2, cy = h / 2
+                            ctx.beginPath(); ctx.moveTo(cx, h * 0.06); ctx.lineTo(w * 0.7, cy); ctx.lineTo(w * 0.3, cy)
+                            ctx.closePath(); ctx.fillStyle = "#ff4d42"; ctx.fill()
+                            ctx.beginPath(); ctx.moveTo(cx, h * 0.94); ctx.lineTo(w * 0.7, cy); ctx.lineTo(w * 0.3, cy)
+                            ctx.closePath(); ctx.fillStyle = "#e8edf2"; ctx.fill()
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: if (typeof carScreen !== "undefined" && carScreen)
+                                       carScreen.mapHeadingUp = !carScreen.mapHeadingUp
+                    }
+                }
+                Loader {
+                    visible: !root.navigating // the trip card has its own search button
+                    sourceComponent: mapButton
+                    onLoaded: { item.icon = "search"; item.tapped.connect(function() { root.searching = true; root.mapExpanded = true }) }
                 }
             }
-        }
 
-        // posted speed limit (left of the speedometer): a European-style round
-        // sign, white with a red ring. Hidden when the road's limit is unknown.
-        Rectangle {
-            id: limitSign
-            LayoutMirroring.enabled: root.rhd
-            visible: speedBadge.visible && root.navMap.speedLimit > 0
-            anchors.right: speedBadge.left; anchors.rightMargin: root.pad * 0.5
-            anchors.verticalCenter: speedBadge.verticalCenter
-            width: Math.round(speedBadge.width * 0.86); height: width; radius: width / 2
-            // A country default for the road type (no limit tagged on it) gets a
-            // thinner, paler ring: likely right, but not a posted sign.
-            readonly property bool inferred: root.navMap !== null && root.navMap.speedLimitInferred
-            color: "white"
-            opacity: inferred ? 0.85 : 1
-            border.width: Math.round(width * (inferred ? 0.07 : 0.12))
-            border.color: inferred ? "#e8908a" : "#e5392f"
-            Text {
-                anchors.centerIn: parent
-                text: root.navMap ? root.navMap.speedLimit : ""
-                color: limitSign.inferred ? "#555" : "#111"; font.bold: true
-                font.pixelSize: Math.round(limitSign.width * (text.length > 2 ? 0.34 : 0.42))
+            // zoom: a pill of + and - at the bottom of the button column.
+            Rectangle {
+                id: zoomPill
+                visible: root.navMap !== null
+                x: mapUi.colX
+                y: mapUi.height - height - root.pad
+                width: mapUi.btn; height: width * 2; radius: width / 2
+                color: root.chromeBtn
+                Repeater {
+                    model: [ "plus", "minus" ]
+                    Item {
+                        y: index * zoomPill.width
+                        width: zoomPill.width; height: width
+                        Loader {
+                            anchors.centerIn: parent
+                            width: parent.width * 0.46; height: width
+                            sourceComponent: iconPainter
+                            onLoaded: { item.name = modelData; item.col = root.chromeFg }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: if (root.navMap) root.navMap.zoomBy(index === 0 ? 1 : -1)
+                        }
+                    }
+                }
+                Rectangle { // divider
+                    anchors.centerIn: parent
+                    width: parent.width * 0.5; height: Math.max(1, Math.round(parent.width * 0.025))
+                    color: "#3a424c"
+                }
             }
-        }
 
-        // turn card (shown when navigating): a compact green maneuver card like
-        // Android Auto — arrow + distance + instruction. Route controls live in
-        // the trip card at the bottom-left.
-        Rectangle {
-            id: turnCard
-            visible: root.navigating
-            x: root.rhd ? parent.width - width - root.pad : root.pad
-            y: root.pad
-            width: Math.min(parent.width - root.pad * 2, root.unit * 0.52)
-            height: root.unit * 0.12
-            radius: root.rad * 0.7
-            color: root.accent2
-            Row {
-                anchors.fill: parent
-                anchors.margins: parent.height * 0.16
-                spacing: parent.height * 0.18
+            // search bar (shown when not navigating), beside the buttons
+            Rectangle {
+                visible: !root.navigating
+                x: root.rhd ? mapUi.width - width - root.pad * 2 - mapUi.btn : mapUi.cardX
+                y: root.pad
+                width: Math.min(mapUi.cardMaxW, root.unit * 0.5)
+                height: mapUi.btn
+                radius: height / 2
+                color: root.chrome
+                Row {
+                    anchors.left: parent.left; anchors.leftMargin: parent.height * 0.36
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: parent.height * 0.26
+                    Loader {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.parent.height * 0.46; height: width
+                        sourceComponent: iconPainter
+                        onLoaded: { item.name = "search"; item.col = root.chromeDim }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: root.chromeDim; font.pixelSize: parent.parent.height * 0.34
+                        text: "Where to?"
+                    }
+                }
+                MouseArea { anchors.fill: parent; onClicked: { root.searching = true; root.mapExpanded = true } }
+            }
+
+            // current speed (bottom, far side): a round badge with the live GPS
+            // speed. Hidden until we have a valid fix.
+            Rectangle {
+                id: speedBadge
+                LayoutMirroring.enabled: root.rhd
+                visible: root.navMap !== null && root.navMap.speedKmh >= 0
+                anchors.right: parent.right; anchors.bottom: parent.bottom
+                anchors.rightMargin: root.pad
+                anchors.bottomMargin: root.pad + Math.max(16, root.unit * 0.03) // clear of the map credit
+                width: Math.round(root.unit * 0.105); height: width; radius: width / 2
+                // Over the posted limit: the badge turns red.
+                readonly property bool speeding: root.navMap !== null && root.navMap.speedLimit > 0
+                                                 && !root.navMap.speedLimitInferred
+                                                 && root.navMap.speedKmh > root.navMap.speedLimit
+                color: speeding ? "#e5392f" : root.chrome
+                Column {
+                    anchors.centerIn: parent; spacing: 0
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: root.navMap ? root.navMap.speedKmh : 0
+                        color: "white"
+                        font.bold: true; font.pixelSize: Math.round(speedBadge.width * 0.38)
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "km/h"; color: speedBadge.speeding ? "#ffe1de" : root.chromeDim
+                        font.pixelSize: Math.round(speedBadge.width * 0.17)
+                    }
+                }
+            }
+
+            // posted speed limit (beside the speedometer): a European-style round
+            // sign, white with a red ring. Hidden when the road's limit is unknown.
+            Rectangle {
+                id: limitSign
+                LayoutMirroring.enabled: root.rhd
+                visible: speedBadge.visible && root.navMap.speedLimit > 0
+                anchors.right: speedBadge.left; anchors.rightMargin: root.pad * 0.5
+                anchors.verticalCenter: speedBadge.verticalCenter
+                width: Math.round(speedBadge.width * 0.86); height: width; radius: width / 2
+                // A country default for the road type (no limit tagged on it) gets a
+                // thinner, paler ring: likely right, but not a posted sign.
+                readonly property bool inferred: root.navMap !== null && root.navMap.speedLimitInferred
+                color: "white"
+                opacity: inferred ? 0.85 : 1
+                border.width: Math.round(width * (inferred ? 0.07 : 0.12))
+                border.color: inferred ? "#e8908a" : "#e5392f"
+                Text {
+                    anchors.centerIn: parent
+                    text: root.navMap ? root.navMap.speedLimit : ""
+                    color: limitSign.inferred ? "#555" : "#111"; font.bold: true
+                    font.pixelSize: Math.round(limitSign.width * (text.length > 2 ? 0.34 : 0.42))
+                }
+            }
+
+            // turn card (shown when navigating): a deep green card with the
+            // maneuver arrow, the distance and the street to turn onto.
+            Rectangle {
+                id: turnCard
+                visible: root.navigating
+                x: root.rhd ? mapUi.width - width - root.pad * 2 - mapUi.btn : mapUi.cardX
+                y: root.pad
+                width: Math.min(mapUi.cardMaxW, Math.max(mapUi.navU * 0.36, turnStreet.implicitWidth + baseH * 1.3,
+                                                         laneRow.width + baseH * 0.5))
+                height: baseH + laneH
+                // The arrow + distance + street part; the lane row (when the
+                // route knows the lanes) sits above it, as in Android Auto.
+                readonly property real baseH: Math.round(Math.max(root.touch * 1.5, mapUi.navU * 0.135))
+                readonly property var lanes: root.navMap ? root.navMap.nextLanes : []
+                // Worth showing only when it tells the driver something: two or
+                // more lanes, not all of them right for this maneuver.
+                readonly property bool showLanes: {
+                    if (!lanes || lanes.length < 2) return false
+                    for (var i = 0; i < lanes.length; i++) {
+                        var on = false
+                        for (var k = 0; k < lanes[i].length; k++) if (lanes[i][k].hl) on = true
+                        if (!on) return true
+                    }
+                    return false
+                }
+                readonly property real laneH: showLanes ? Math.round(baseH * 0.5) : 0
+                radius: mapUi.navRad
+                color: root.turnGreen
+                // "Turn right onto Main Street" -> "Main Street"; the arrow says the rest.
+                readonly property string instr: root.navMap ? (root.navMap.nextInstruction || root.navMap.summary) : ""
+                readonly property string street: {
+                    var m = /\b(?:onto|on|into|toward|towards)\s+(.+)$/.exec(instr)
+                    return m ? m[1] : instr
+                }
+                Row {
+                    id: laneRow
+                    visible: turnCard.showLanes
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: Math.round(turnCard.laneH * 0.14)
+                    spacing: Math.round(turnCard.baseH * 0.08)
+                    Repeater {
+                        model: turnCard.showLanes ? turnCard.lanes : []
+                        Canvas {
+                            width: Math.round(turnCard.laneH * 0.66); height: Math.round(turnCard.laneH * 0.72)
+                            renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
+                            property var arrows: modelData
+                            onArrowsChanged: requestPaint()
+                            onPaint: {
+                                var ctx = getContext("2d"); ctx.reset()
+                                // dimmed arrows first, the lane's route arrow on top
+                                for (var pass = 0; pass < 2; pass++)
+                                    for (var k = 0; k < arrows.length; k++)
+                                        if (!!arrows[k].hl === (pass === 1))
+                                            root.drawLaneArrow(ctx, width, height, arrows[k].shape,
+                                                               arrows[k].hl ? "#ffffff" : "#59ffffff")
+                            }
+                        }
+                    }
+                }
+                Rectangle {   // hairline between the lanes and the turn
+                    visible: turnCard.showLanes
+                    x: turnCard.baseH * 0.2; width: parent.width - x * 2
+                    y: turnCard.laneH - 1; height: 1
+                    color: "#33ffffff"
+                }
                 Canvas {
                     id: turnArrow
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.height; height: width
+                    x: turnCard.baseH * 0.12
+                    y: turnCard.laneH + (turnCard.baseH - height) / 2
+                    width: turnCard.baseH * 0.7; height: width
                     renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
                     // QtLocation RouteManeuver.Direction: 2-5 right family, 8-11 left,
                     // 6/7 u-turn, 0/1 straight.
@@ -793,7 +1027,7 @@ Rectangle {
                     onPaint: {
                         var ctx = getContext("2d"); ctx.reset(); var w = width, h = height;
                         ctx.strokeStyle = "white"; ctx.fillStyle = "white";
-                        ctx.lineWidth = Math.max(3, w * 0.12); ctx.lineJoin = "round"; ctx.lineCap = "round";
+                        ctx.lineWidth = Math.max(3, w * 0.11); ctx.lineJoin = "round"; ctx.lineCap = "round";
                         var right = dir >= 2 && dir <= 5, left = dir >= 8 && dir <= 11, uturn = dir === 6 || dir === 7;
                         if (uturn) {
                             ctx.beginPath(); ctx.moveTo(w * 0.64, h * 0.82); ctx.lineTo(w * 0.64, h * 0.46);
@@ -802,155 +1036,54 @@ Rectangle {
                             ctx.lineTo(w * 0.28, h * 0.76); ctx.closePath(); ctx.fill();
                         } else if (right || left) {
                             if (left) { ctx.translate(w, 0); ctx.scale(-1, 1); } // mirror for a left turn
-                            ctx.beginPath(); ctx.moveTo(w * 0.3, h * 0.82); ctx.lineTo(w * 0.3, h * 0.5);
-                            ctx.quadraticCurveTo(w * 0.3, h * 0.3, w * 0.58, h * 0.3); ctx.lineTo(w * 0.76, h * 0.3); ctx.stroke();
-                            ctx.beginPath(); ctx.moveTo(w * 0.6, h * 0.14); ctx.lineTo(w * 0.82, h * 0.3);
-                            ctx.lineTo(w * 0.6, h * 0.46); ctx.closePath(); ctx.fill();
+                            ctx.beginPath(); ctx.moveTo(w * 0.3, h * 0.86); ctx.lineTo(w * 0.3, h * 0.5);
+                            ctx.quadraticCurveTo(w * 0.3, h * 0.3, w * 0.58, h * 0.3); ctx.lineTo(w * 0.72, h * 0.3); ctx.stroke();
+                            ctx.beginPath(); ctx.moveTo(w * 0.6, h * 0.12); ctx.lineTo(w * 0.86, h * 0.3);
+                            ctx.lineTo(w * 0.6, h * 0.48); ctx.closePath(); ctx.fill();
                         } else {
-                            ctx.beginPath(); ctx.moveTo(w * 0.5, h * 0.82); ctx.lineTo(w * 0.5, h * 0.28); ctx.stroke();
-                            ctx.beginPath(); ctx.moveTo(w * 0.3, h * 0.44); ctx.lineTo(w * 0.5, h * 0.16);
-                            ctx.lineTo(w * 0.7, h * 0.44); ctx.closePath(); ctx.fill();
+                            ctx.beginPath(); ctx.moveTo(w * 0.5, h * 0.86); ctx.lineTo(w * 0.5, h * 0.3); ctx.stroke();
+                            ctx.beginPath(); ctx.moveTo(w * 0.28, h * 0.42); ctx.lineTo(w * 0.5, h * 0.12);
+                            ctx.lineTo(w * 0.72, h * 0.42); ctx.closePath(); ctx.fill();
                         }
                     }
                 }
                 Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - turnArrow.width - parent.spacing
+                    id: turnText
+                    x: turnArrow.x + turnArrow.width + turnCard.baseH * 0.1
+                    y: turnCard.laneH + (turnCard.baseH - height) / 2
+                    width: turnCard.width - x - turnCard.baseH * 0.2
+                    spacing: turnCard.baseH * 0.02
                     Text {
-                        color: "white"; font.pixelSize: turnCard.height * 0.3; font.bold: true
+                        color: "#d6f5e3"; font.pixelSize: Math.round(turnCard.baseH * 0.22)
                         text: root.navMap ? root.navMap.nextDistance : ""
                     }
                     Text {
+                        id: turnStreet
                         width: parent.width; elide: Text.ElideRight
-                        color: "#eafff1"; font.pixelSize: turnCard.height * 0.2
-                        text: root.navMap ? (root.navMap.nextInstruction || root.navMap.summary) : ""
+                        color: "white"; font.bold: true; font.pixelSize: Math.round(turnCard.baseH * 0.3)
+                        text: turnCard.street
                     }
                 }
             }
-        }
 
-        // Low battery at arrival (EV, <= 10%): a red pill above the trip card that
-        // opens nearby charging stations.
-        Rectangle {
-            id: lowBattCard
-            LayoutMirroring.enabled: root.rhd
-            readonly property int pct: root.navMap ? root.navMap.evArrivalPct : -1
-            visible: root.navigating && pct >= 0 && pct <= 10 && !(root.navMap && root.navMap.finalDest)
-            anchors.left: tripCard.left; anchors.bottom: tripCard.top; anchors.bottomMargin: root.pad * 0.5
-            height: Math.round(root.unit * 0.075)
-            width: lowBattRow.width + height * 0.7
-            radius: height / 2
-            color: lowBattArea.pressed ? "#c62d24" : "#e5392f"
-            Row {
-                id: lowBattRow
-                anchors.centerIn: parent
-                spacing: lowBattCard.height * 0.15
-                Loader {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: lowBattCard.height * 0.62; height: width
-                    sourceComponent: iconPainter
-                    onLoaded: { item.name = "bolt"; item.col = "white" }
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "white"; font.bold: true; font.pixelSize: lowBattCard.height * 0.36
-                    text: "Arriving with " + lowBattCard.pct + "%"
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "#ffe1de"; font.pixelSize: lowBattCard.height * 0.32
-                    text: "·  Find chargers"
-                }
-            }
-            MouseArea { id: lowBattArea; anchors.fill: parent; onClicked: root.openChargers() }
-        }
-
-        // Heading to a charging stop: say where the trip continues afterwards.
-        Rectangle {
-            id: stopCard
-            LayoutMirroring.enabled: root.rhd
-            visible: root.navigating && root.navMap !== null && !!root.navMap.finalDest
-            anchors.left: tripCard.left; anchors.bottom: tripCard.top; anchors.bottomMargin: root.pad * 0.5
-            height: Math.round(root.unit * 0.075)
-            width: Math.min(stopRow.width + height * 0.7, parent.width - root.pad * 2)
-            radius: height / 2
-            color: root.accent2
-            Row {
-                id: stopRow
-                anchors.centerIn: parent
-                spacing: stopCard.height * 0.15
-                Loader {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: stopCard.height * 0.62; height: width
-                    sourceComponent: iconPainter
-                    onLoaded: { item.name = "bolt"; item.col = "white" }
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: "white"; font.pixelSize: stopCard.height * 0.34
-                    text: "Charging stop  ·  then "
-                          + (root.navMap && root.navMap.finalDest ? root.splitLabel(root.navMap.finalDest.label).title : "")
-                }
-            }
-        }
-
-        // After a charging stop: one tap continues to the original destination.
-        Rectangle {
-            id: resumeCard
-            LayoutMirroring.enabled: root.rhd
-            visible: !root.navigating && root.navMap !== null && !!root.navMap.resumeDest
-            anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: root.pad
-            height: Math.round(root.unit * 0.115)
-            width: Math.min(resumeRow.width + height * 0.5, parent.width - root.pad * 2)
-            radius: root.rad * 0.7
-            color: resumeArea.pressed ? Qt.darker(root.accent2, 1.15) : root.accent2
-            MouseArea { id: resumeArea; anchors.fill: parent; onClicked: root.navMap.resumeTrip() }
-            Row {
-                id: resumeRow
-                anchors.centerIn: parent
-                spacing: resumeCard.height * 0.25
+            // trip card (shown when navigating): time left in green, then
+            // "distance · arrival · battery", and a row of route buttons.
+            Rectangle {
+                id: tripCard
+                visible: root.navigating
+                x: root.rhd ? mapUi.width - width - root.pad * 2 - mapUi.btn : mapUi.cardX
+                y: mapUi.height - height - root.pad
+                width: Math.min(mapUi.cardMaxW - (speedBadge.visible ? speedBadge.width * 2 + root.pad : 0),
+                                Math.max(tripBtns.width + mapUi.navPad * 1.6, tripInfo.implicitWidth + mapUi.navPad * 2.4))
+                height: tripInfo.height + tripBtns.height + mapUi.navPad * 2.1
+                radius: mapUi.navRad
+                color: root.chrome
                 Column {
-                    anchors.verticalCenter: parent.verticalCenter
+                    id: tripInfo
+                    x: mapUi.navPad * 1.2; y: mapUi.navPad * 0.8
+                    spacing: 0
                     Text {
-                        color: "white"; font.bold: true; font.pixelSize: resumeCard.height * 0.3
-                        text: "Continue to " + (root.navMap && root.navMap.resumeDest
-                                                ? root.splitLabel(root.navMap.resumeDest.label).title : "")
-                    }
-                    Text {
-                        color: "#eafff1"; font.pixelSize: resumeCard.height * 0.2
-                        text: "After charging · tap to start"
-                    }
-                }
-                Rectangle {   // dismiss
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: resumeCard.height * 0.6; height: width; radius: width / 2
-                    color: "#33ffffff"
-                    Text { anchors.centerIn: parent; color: "white"; font.pixelSize: parent.height * 0.5; text: "✕" }
-                    MouseArea { anchors.fill: parent; onClicked: root.navMap.resumeDest = null }
-                }
-            }
-        }
-
-        // trip card (shown when navigating): a compact dark card like Android
-        // Auto — remaining time (headline), then "distance · arrival", plus a
-        // small button to end navigation.
-        Rectangle {
-            id: tripCard
-            LayoutMirroring.enabled: root.rhd
-            visible: root.navigating
-            anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: root.pad
-            height: Math.round(root.unit * 0.115)
-            width: tripRow.width + height * 0.5
-            radius: root.rad * 0.7
-            color: root.night ? "#d9161d27" : "#e6161d27"   // dark translucent, both themes
-            Row {
-                id: tripRow
-                anchors.centerIn: parent
-                spacing: tripCard.height * 0.28
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        color: "white"; font.pixelSize: tripCard.height * 0.36; font.bold: true
+                        color: root.etaGreen; font.pixelSize: Math.round(mapUi.navU * 0.05); font.bold: true
                         // remaining travel time, from the live summary ("12 km · 18 min")
                         text: {
                             if (!root.navMap || !root.navMap.summary) return "--"
@@ -958,266 +1091,427 @@ Rectangle {
                             return p.length > 1 ? p[1].trim() : root.navMap.summary
                         }
                     }
-                    Text {
-                        color: "#b9c6d4"; font.pixelSize: tripCard.height * 0.2
-                        text: {
-                            if (!root.navMap) return ""
-                            var p = root.navMap.summary ? root.navMap.summary.split("·") : []
-                            var dist = p.length > 0 ? p[0].trim() : ""
-                            return dist + (root.navMap.etaText ? "  ·  " + root.navMap.etaText : "")
+                    Row {
+                        spacing: mapUi.navPad * 0.4
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: root.chromeFg; font.pixelSize: Math.round(mapUi.navU * 0.03)
+                            text: {
+                                if (!root.navMap) return ""
+                                var p = root.navMap.summary ? root.navMap.summary.split("·") : []
+                                var dist = p.length > 0 ? p[0].trim() : ""
+                                return dist + (root.navMap.etaText ? "  ·  " + root.navMap.etaText : "")
+                                       + (battRow.visible ? "  ·" : "")
+                            }
+                        }
+                        // battery charge at arrival (electric cars, when the head
+                        // unit reports the car's energy).
+                        Row {
+                            id: battRow
+                            visible: root.navMap && root.navMap.evArrivalPct >= 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: mapUi.navPad * 0.25
+                            property int pct: root.navMap ? root.navMap.evArrivalPct : 0
+                            property color battColor: pct <= 10 ? "#ff3b30" : (pct <= 20 ? "#ffcc00" : "#34c759")
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: root.chromeFg; font.pixelSize: Math.round(mapUi.navU * 0.03)
+                                text: parent.pct + "%"
+                            }
+                            Canvas {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.round(mapUi.navU * 0.018); height: Math.round(mapUi.navU * 0.033)
+                                renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
+                                property int pct: parent.pct
+                                property color col: parent.battColor
+                                onPctChanged: requestPaint()
+                                onColChanged: requestPaint()
+                                onPaint: {  // an upright battery, filled from the bottom
+                                    var ctx = getContext("2d"); ctx.reset()
+                                    var w = width, h = height, lw = Math.max(1, w * 0.12), top = h * 0.12
+                                    ctx.fillStyle = root.chromeDim; ctx.fillRect(w * 0.3, 0, w * 0.4, top)
+                                    ctx.strokeStyle = root.chromeDim; ctx.lineWidth = lw
+                                    ctx.strokeRect(lw / 2, top + lw / 2, w - lw, h - top - lw)
+                                    var inner = (h - top - lw * 3) * Math.max(0, Math.min(1, pct / 100))
+                                    ctx.fillStyle = col
+                                    ctx.fillRect(lw * 1.5, h - lw * 1.5 - inner, w - lw * 3, inner)
+                                }
+                            }
                         }
                     }
                 }
-                // battery charge at arrival (electric cars only, when the head unit
-                // reports the car's energy). Shows a small battery + the estimated %.
                 Row {
-                    visible: root.navMap && root.navMap.evArrivalPct >= 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: tripCard.height * 0.1
-                    property int pct: root.navMap ? root.navMap.evArrivalPct : 0
-                    property color battColor: pct <= 10 ? "#ff3b30" : (pct <= 20 ? "#ffcc00" : "#34c759")
-                    Canvas {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: tripCard.height * 0.46; height: tripCard.height * 0.26
-                        renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
-                        property int pct: parent.pct
-                        property color col: parent.battColor
-                        onPctChanged: requestPaint()
-                        onColChanged: requestPaint()
-                        onPaint: {
-                            var ctx = getContext("2d"); ctx.reset()
-                            var w = width, h = height, lw = Math.max(1, w * 0.05), bw = w * 0.85
-                            ctx.strokeStyle = "white"; ctx.lineWidth = lw
-                            ctx.strokeRect(lw, lw, bw - lw * 2, h - lw * 2)
-                            ctx.fillStyle = "white"; ctx.fillRect(bw, h * 0.32, w * 0.12, h * 0.36)
-                            ctx.fillStyle = col
-                            var innerW = (bw - lw * 4) * Math.max(0, Math.min(1, pct / 100))
-                            ctx.fillRect(lw * 2, lw * 2, innerW, h - lw * 4)
+                    id: tripBtns
+                    x: mapUi.navPad * 0.8
+                    y: tripInfo.y + tripInfo.height + mapUi.navPad * 0.5
+                    spacing: mapUi.navPad * 0.5
+                    Repeater {
+                        // end the route, add a stop / change it, find chargers
+                        model: [ "close", "search", "bolt" ]
+                        Rectangle {
+                            width: Math.round(height * 1.4)
+                            height: Math.round(Math.max(root.touch, mapUi.navU * 0.064))
+                            radius: height / 2
+                            color: tbArea.pressed ? "#3a434e" : (index === 0 ? "#2a3139" : "transparent")
+                            Loader {
+                                anchors.centerIn: parent
+                                width: parent.height * 0.56; height: width
+                                sourceComponent: iconPainter
+                                onLoaded: { item.name = modelData; item.col = root.chromeFg }
+                            }
+                            MouseArea {
+                                id: tbArea
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (modelData === "close") { if (root.navMap) root.navMap.clearRoute() }
+                                    else if (modelData === "search") { root.searching = true; root.mapExpanded = true }
+                                    else root.openChargers()
+                                }
+                            }
                         }
                     }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: parent.battColor; font.bold: true
-                        font.pixelSize: tripCard.height * 0.24
-                        text: parent.pct + "%"
-                    }
-                }
-                // end navigation
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: tripCard.height * 0.6; height: width; radius: width / 2
-                    color: "#33ffffff"
-                    Text { anchors.centerIn: parent; color: "white"; font.pixelSize: parent.height * 0.5; text: "✕" }
-                    MouseArea { anchors.fill: parent; onClicked: if (root.navMap) root.navMap.clearRoute() }
                 }
             }
-        }
-        // Rounded corners for the map itself. `clip` cuts to the pane's square
-        // bounds, so the map tiles would fill the corners the pane's radius
-        // leaves out. A frame in the page colour, one border width larger than
-        // the pane, covers exactly those corners: its inner edge is the pane's
-        // rounded outline, the rest of it lies outside and is clipped away.
-        Rectangle {
-            readonly property real frame: root.rad
-            anchors.fill: parent
-            anchors.margins: -frame
-            radius: root.rad + frame
-            color: "transparent"
-            border.width: frame
-            border.color: root.bg
-            z: 100
+
+            // Low battery at arrival (EV, <= 10%): a red pill above the trip card
+            // that opens nearby charging stations.
+            Rectangle {
+                id: lowBattCard
+                readonly property int pct: root.navMap ? root.navMap.evArrivalPct : -1
+                visible: root.navigating && pct >= 0 && pct <= 10 && !(root.navMap && root.navMap.finalDest)
+                x: tripCard.x; y: tripCard.y - height - root.pad * 0.5
+                height: Math.round(Math.max(root.touch, mapUi.navU * 0.064))
+                width: lowBattRow.width + height * 0.7
+                radius: height / 2
+                color: lowBattArea.pressed ? "#c62d24" : "#e5392f"
+                Row {
+                    id: lowBattRow
+                    anchors.centerIn: parent
+                    spacing: lowBattCard.height * 0.15
+                    Loader {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: lowBattCard.height * 0.62; height: width
+                        sourceComponent: iconPainter
+                        onLoaded: { item.name = "bolt"; item.col = "white" }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "white"; font.bold: true; font.pixelSize: lowBattCard.height * 0.36
+                        text: "Arriving with " + lowBattCard.pct + "%"
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "#ffe1de"; font.pixelSize: lowBattCard.height * 0.32
+                        text: "·  Find chargers"
+                    }
+                }
+                MouseArea { id: lowBattArea; anchors.fill: parent; onClicked: root.openChargers() }
+            }
+
+            // Heading to a charging stop: say where the trip continues afterwards.
+            Rectangle {
+                id: stopCard
+                visible: root.navigating && root.navMap !== null && !!root.navMap.finalDest
+                x: tripCard.x; y: tripCard.y - height - root.pad * 0.5
+                height: Math.round(Math.max(root.touch, mapUi.navU * 0.064))
+                width: Math.min(stopRow.width + height * 0.7, mapUi.cardMaxW)
+                radius: height / 2
+                color: root.turnGreen
+                Row {
+                    id: stopRow
+                    anchors.centerIn: parent
+                    spacing: stopCard.height * 0.15
+                    Loader {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: stopCard.height * 0.62; height: width
+                        sourceComponent: iconPainter
+                        onLoaded: { item.name = "bolt"; item.col = "white" }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "white"; font.pixelSize: stopCard.height * 0.34
+                        text: "Charging stop  ·  then "
+                              + (root.navMap && root.navMap.finalDest ? root.splitLabel(root.navMap.finalDest.label).title : "")
+                    }
+                }
+            }
+
+            // After a charging stop: one tap continues to the original destination.
+            Rectangle {
+                id: resumeCard
+                visible: !root.navigating && root.navMap !== null && !!root.navMap.resumeDest
+                x: root.rhd ? mapUi.width - width - root.pad * 2 - mapUi.btn : mapUi.cardX
+                y: mapUi.height - height - root.pad
+                height: Math.round(root.unit * 0.13)
+                width: Math.min(resumeRow.width + height * 0.5, mapUi.cardMaxW)
+                radius: root.rad
+                color: resumeArea.pressed ? Qt.darker(root.turnGreen, 1.15) : root.turnGreen
+                MouseArea { id: resumeArea; anchors.fill: parent; onClicked: root.navMap.resumeTrip() }
+                Row {
+                    id: resumeRow
+                    anchors.centerIn: parent
+                    spacing: resumeCard.height * 0.25
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        Text {
+                            color: "white"; font.bold: true; font.pixelSize: resumeCard.height * 0.28
+                            text: "Continue to " + (root.navMap && root.navMap.resumeDest
+                                                    ? root.splitLabel(root.navMap.resumeDest.label).title : "")
+                        }
+                        Text {
+                            color: "#d6f5e3"; font.pixelSize: resumeCard.height * 0.19
+                            text: "After charging · tap to start"
+                        }
+                    }
+                    Rectangle {   // dismiss
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: resumeCard.height * 0.56; height: width; radius: width / 2
+                        color: "#33ffffff"
+                        Loader {
+                            anchors.centerIn: parent
+                            width: parent.width * 0.56; height: width
+                            sourceComponent: iconPainter
+                            onLoaded: { item.name = "close"; item.col = "white" }
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: root.navMap.resumeDest = null }
+                    }
+                }
+            }
         }
     }
 
     // ----------------------------------------------------------- now playing
+    // A dark card: the album art fills it (fading into the card at the
+    // bottom) under the title, a progress wave and the buttons. A tall column
+    // in landscape; in portrait, and as the bar under a full-screen map, a
+    // strip with the art as a square at its start.
     Rectangle {
         id: mediaPane
         visible: root.onDash
-        // Split view: the smaller pane beside/below the map. Expanded view: a
-        // slim minibar pinned to the bottom, overlaying the full-screen map.
         x: root.mapExpanded ? root.sx : root.medX
         y: root.mapExpanded ? root.sy + root.sh - root.minibarH : root.medY
         width: root.mapExpanded ? root.sw : root.medW
         height: root.mapExpanded ? root.minibarH : root.medH
         radius: root.rad
-        color: root.surface
+        color: root.chrome
         clip: true
         Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
         Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
         Behavior on width { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
         Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
 
-        // "strip" = a short, wide media bar (map-dominant portrait layout);
-        // otherwise a tall narrow column (landscape). All sizes scale off the
-        // pane's OWN short edge (uh) so nothing overflows a short pane.
         readonly property bool strip: width > height * 1.4
+        // Sizes scale off the card's short edge, so nothing overflows.
         readonly property real uh: strip ? height : width
-        readonly property real m: root.pad
+        readonly property real m: Math.round(root.pad * 1.1)
         // Real playback position from the MPRIS backend (0..1); 0 when no player
         // or the player reports no track length.
-        readonly property real progress: root.hasMedia ? Math.max(0, Math.min(1, media.progress)) : 0
+        readonly property real progress: root.hasMedia ? Math.max(0, Math.min(1, root.mediaSrc.progress)) : 0
+        readonly property string artSrc: (root.hasMedia && (root.mediaSrc.artUrl.indexOf("file:") === 0
+                                          || root.mediaSrc.artUrl.indexOf("http") === 0)) ? root.mediaSrc.artUrl : ""
+        readonly property bool hasArt: artImg.status === Image.Ready
 
-        // In expanded view, tapping the minibar (anywhere but the transport
-        // buttons, which have their own MouseAreas on top) returns to split view.
+        // In expanded view, tapping the bar (anywhere but the buttons, which
+        // have their own MouseAreas on top) returns to split view.
         MouseArea {
             anchors.fill: parent
             enabled: root.mapExpanded
             onClicked: root.mapExpanded = false
         }
 
-        // album art
-        Rectangle {
+        // --- the art: whole card (column) or a rounded square (strip) ---
+        Item {
             id: art
-            x: mediaPane.m; y: mediaPane.m
-            width: mediaPane.strip ? mediaPane.height - mediaPane.m * 2
-                                   : Math.min(parent.width - mediaPane.m * 2, parent.height * 0.34)
-            height: width
-            radius: root.rad * 0.8
-            // No music player open: a plain, quiet tile instead of the cover.
-            color: root.surface2
-            gradient: root.hasMedia ? artGradient : null
-            Gradient {
-                id: artGradient
-                GradientStop { position: 0.0; color: root.accent }
-                GradientStop { position: 1.0; color: "#7b5cff" }
+            // Rounded like the card (column) or a tile (strip): clip only cuts
+            // square, so the art is masked to a rounded rectangle.
+            readonly property real r: mediaPane.strip ? root.rad * 0.7 : mediaPane.radius
+            layer.enabled: true
+            layer.effect: OpacityMask {
+                maskSource: Rectangle { width: art.width; height: art.height; radius: art.r }
             }
-            Loader {
-                id: artIcon
-                anchors.centerIn: parent
-                width: parent.width * 0.4; height: width
-                sourceComponent: iconPainter
-                onLoaded: item.name = "media"
+            x: mediaPane.strip ? mediaPane.m * 0.7 : 0
+            y: mediaPane.strip ? mediaPane.m * 0.7 : 0
+            width: mediaPane.strip ? mediaPane.height - mediaPane.m * 1.4 : mediaPane.width
+            height: mediaPane.strip ? width : mediaPane.height * 0.78
+            // No cover: a colour wash (with a player) or a quiet note (without).
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: root.hasMedia ? "#1e5f74" : "#1a1f25" }
+                    GradientStop { position: 1.0; color: root.hasMedia ? "#3b2a6b" : "#14181d" }
+                }
+                visible: !mediaPane.hasArt
+                Loader {
+                    id: artIcon
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: mediaPane.strip ? (parent.height - height) / 2 : parent.height * 0.22
+                    width: Math.min(parent.width, parent.height) * (mediaPane.strip ? 0.46 : 0.3); height: width
+                    sourceComponent: iconPainter
+                    onLoaded: item.name = "media"
+                }
+                Binding { target: artIcon.item; property: "col"; value: root.hasMedia ? "#d8f6ff" : "#5d6773" }
             }
-            Binding { target: artIcon.item; property: "col"; value: root.hasMedia ? "white" : root.dim }
             Image {
+                id: artImg
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
-                source: (root.hasMedia && (media.artUrl.indexOf("file:") === 0
-                                           || media.artUrl.indexOf("http") === 0)) ? media.artUrl : ""
+                source: mediaPane.artSrc
                 visible: status === Image.Ready
+            }
+            // column: fade the art into the card behind the title and buttons
+            Rectangle {
+                visible: !mediaPane.strip
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "#00000000" }
+                    GradientStop { position: 0.45; color: "#140e1114" }
+                    GradientStop { position: 0.85; color: "#e60e1114" }
+                    GradientStop { position: 1.0; color: "#0e1114" }
+                }
             }
             // Tap the artwork to open the play queue (track list) of the current
             // player, so a passenger can jump to any song in it.
+            // Only players that can list their queue (MPRIS TrackList); the
+            // Android Spotify app can't, through Jolla's bridge.
             MouseArea {
                 anchors.fill: parent
-                enabled: root.hasMedia
-                onClicked: { media.refreshQueue(); root.showQueue = true }
+                enabled: root.hasMedia && !!root.mediaSrc.hasTrackList && !root.mapExpanded
+                onClicked: { root.mediaSrc.refreshQueue(); root.showQueue = true }
             }
             // "list" hint badge in a corner so it reads as tappable.
             Rectangle {
-                visible: root.hasMedia
-                anchors.right: parent.right; anchors.bottom: parent.bottom
-                anchors.margins: parent.width * 0.06
-                width: parent.width * 0.2; height: width; radius: height * 0.3
+                visible: root.hasMedia && !!root.mediaSrc.hasTrackList && !mediaPane.strip
+                anchors.right: parent.right; anchors.top: parent.top
+                anchors.margins: mediaPane.m
+                width: Math.round(mediaPane.uh * 0.11); height: width; radius: width / 2
                 color: "#99000000"
                 Column {
                     anchors.centerIn: parent; spacing: Math.max(1, parent.height * 0.1)
                     Repeater {
                         model: 3
-                        Rectangle { width: parent.parent.width * 0.5; height: Math.max(1.5, parent.parent.height * 0.1)
+                        Rectangle { width: parent.parent.width * 0.44; height: Math.max(1.5, parent.parent.height * 0.08)
                                     radius: height / 2; color: "white" }
                     }
                 }
             }
         }
 
-        // transport controls. A container Item with an EXPLICIT size (so its
-        // right/left edges resolve cleanly for anchoring) holding a centred row
-        // of buttons. Right-aligned in strip mode, bottom-centred in column mode.
+        // --- the buttons: a big play/pause pill with prev / next ---
         Item {
             id: controls
             visible: root.hasMedia // nothing to control without a music player
-            property real btn: mediaPane.strip
-                               ? Math.max(mediaPane.uh * 0.36, Math.min(mediaPane.uh * 0.56, root.touch * 0.8))
-                               : mediaPane.uh * 0.23
-            property real sp: mediaPane.uh * (mediaPane.strip ? 0.08 : 0.055)
-            width: btn * 3.2 + sp * 2
-            height: btn * 1.2
-            // Explicit x/y (no ternary anchors, which conflict): right-centred in
-            // strip mode, bottom-centred in column mode.
-            x: mediaPane.strip ? mediaPane.width - width - mediaPane.m * 1.5
-                               : (mediaPane.width - width) / 2
-            y: mediaPane.strip ? (mediaPane.height - height) / 2
-                               : mediaPane.height - height - mediaPane.m * 1.6
-            Row {
-                anchors.centerIn: parent
-                spacing: controls.sp
-                Repeater {
-                    model: [ "prev", "playpause", "next" ]
+            readonly property real btnH: mediaPane.strip
+                                         ? Math.max(root.touch, Math.min(mediaPane.height * 0.46, root.unit * 0.1))
+                                         : Math.max(root.touch, mediaPane.uh * 0.17)
+            readonly property real pillW: mediaPane.strip ? btnH * 1.7 : (mediaPane.width - mediaPane.m * 2) * 0.42
+            width: mediaPane.strip ? pillW + btnH * 2.4 : mediaPane.width - mediaPane.m * 2
+            height: btnH
+            x: mediaPane.strip ? mediaPane.width - width - mediaPane.m : mediaPane.m
+            y: mediaPane.strip ? (mediaPane.height - height) / 2 : mediaPane.height - height - mediaPane.m
+            // strip: prev, play, next; column: play, prev, next (play nearest the driver)
+            Rectangle {
+                id: playPill
+                x: mediaPane.strip ? (controls.width - width) / 2 : 0
+                width: controls.pillW; height: controls.btnH; radius: height / 2
+                color: playArea.pressed ? Qt.darker(root.playCyan, 1.2) : root.playCyan
+                Loader {
+                    id: playIcon
+                    anchors.centerIn: parent
+                    width: parent.height * 0.62; height: width
+                    sourceComponent: iconPainter
+                    onLoaded: item.col = "#062029"
+                }
+                Binding { target: playIcon.item; property: "name"; value: root.playing ? "pause" : "play" }
+                MouseArea { id: playArea; anchors.fill: parent; onClicked: root.mediaSrc.playPause() }
+            }
+            Repeater {
+                model: [ "prev", "next" ]
+                Item {
+                    width: controls.btnH * 1.1; height: controls.btnH
+                    x: mediaPane.strip ? (index === 0 ? 0 : controls.width - width)
+                                       : playPill.width + (controls.width - playPill.width) * (index === 0 ? 0.25 : 0.75) - width / 2
                     Rectangle {
-                        property bool primary: modelData === "playpause"
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: primary ? controls.btn * 1.2 : controls.btn
-                        height: width; radius: width / 2
-                        color: primary ? root.accent : root.surface2
-                        Loader {
-                            id: ctlIcon
-                            anchors.centerIn: parent
-                            width: parent.width * 0.58; height: width
-                            sourceComponent: iconPainter
-                            onLoaded: item.col = primary ? "white" : root.fg
-                        }
-                        Binding {
-                            target: ctlIcon.item; property: "name"
-                            value: primary ? (root.playing ? "pause" : "play") : modelData
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: {
-                                if (modelData === "playpause") media.playPause()
-                                else if (modelData === "next") media.next()
-                                else if (modelData === "prev") media.previous()
-                            }
-                        }
+                        anchors.fill: parent; radius: height / 2
+                        color: skipArea.pressed ? "#2b323b" : "transparent"
+                    }
+                    Loader {
+                        anchors.centerIn: parent
+                        width: parent.height * 0.58; height: width
+                        sourceComponent: iconPainter
+                        onLoaded: { item.name = modelData; item.col = root.chromeFg }
+                    }
+                    MouseArea {
+                        id: skipArea
+                        anchors.fill: parent
+                        onClicked: if (modelData === "next") root.mediaSrc.next(); else root.mediaSrc.previous()
                     }
                 }
             }
         }
 
-        // title / artist: beside the art, filling the space up to the controls
-        // (strip) or below the art (column). Explicit x/y/width (no ternary
-        // anchors) so it never collapses.
-        Column {
-            id: info
-            // strip: beside the art, up to the controls. column: below the art,
-            // full width.
-            x: mediaPane.strip ? art.x + art.width + mediaPane.m * 1.2 : mediaPane.m
-            y: mediaPane.strip ? (mediaPane.height - height) / 2
-                               : art.y + art.height + mediaPane.m
-            width: mediaPane.strip ? (root.hasMedia ? controls.x : mediaPane.width) - x - mediaPane.m * 1.2
-                                   : mediaPane.width - mediaPane.m * 2
-            spacing: mediaPane.uh * 0.04
-            Text {
-                visible: root.hasMedia
-                width: parent.width; elide: Text.ElideRight
-                color: root.fg; font.bold: true
-                font.pixelSize: mediaPane.uh * (mediaPane.strip ? 0.2 : 0.1)
-                text: root.hasMedia ? (media.title !== "" ? media.title : "Unknown track") : ""
+        // --- progress: a wave over the played part while playing ---
+        Item {
+            id: progressBar
+            visible: root.hasMedia
+            x: mediaPane.strip ? info.x : mediaPane.m
+            width: mediaPane.strip ? info.width : mediaPane.width - mediaPane.m * 2
+            height: Math.max(8, Math.round(mediaPane.uh * (mediaPane.strip ? 0.08 : 0.04)))
+            y: mediaPane.strip ? info.y + info.height + mediaPane.uh * 0.04
+                               : controls.y - height - mediaPane.m * 0.9
+            Rectangle { // the rest of the track
+                x: parent.width * mediaPane.progress; width: parent.width - x
+                anchors.verticalCenter: parent.verticalCenter
+                height: Math.max(2, Math.round(parent.height * 0.22)); radius: height / 2
+                color: "#4a535e"
             }
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                color: root.dim
-                font.pixelSize: mediaPane.uh * (mediaPane.strip ? 0.14 : 0.07)
-                // Without a music player the pane stays empty but for this line.
-                text: root.hasMedia ? (media.artist + (media.album !== "" ? " · " + media.album : ""))
-                                    : qsTr("No music player open")
+            Canvas {
+                id: wave
+                width: Math.max(1, parent.width * mediaPane.progress); height: parent.height
+                renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
+                property bool playing: root.playing
+                onPlayingChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                onPaint: {
+                    var ctx = getContext("2d"); ctx.reset()
+                    var w = width, h = height, lw = Math.max(2, h * 0.24)
+                    ctx.strokeStyle = root.playCyan; ctx.lineWidth = lw; ctx.lineCap = "round"
+                    ctx.beginPath()
+                    var amp = playing ? (h - lw) / 2 : 0, period = h * 2.6
+                    for (var x = lw / 2; x <= w - lw / 2; x += 2) {
+                        var y = h / 2 + amp * Math.sin(x / period * 2 * Math.PI)
+                        if (x <= lw / 2) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+                    }
+                    ctx.stroke()
+                }
             }
         }
 
-        // progress: a thin line pinned to the bottom edge.
-        Rectangle {
-            visible: root.hasMedia
-            anchors.left: parent.left; anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.leftMargin: mediaPane.strip ? art.width + mediaPane.m * 2 : mediaPane.m
-            anchors.rightMargin: mediaPane.m
-            anchors.bottomMargin: mediaPane.m * 0.7
-            height: Math.max(3, mediaPane.uh * 0.02); radius: height / 2
-            color: root.surface2
-            Rectangle {
-                width: parent.width * mediaPane.progress; height: parent.height
-                radius: height / 2; color: root.accent
+        // --- title / artist ---
+        Column {
+            id: info
+            x: mediaPane.strip ? art.x + art.width + mediaPane.m : mediaPane.m
+            width: mediaPane.strip ? (root.hasMedia ? controls.x : mediaPane.width) - x - mediaPane.m
+                                   : mediaPane.width - mediaPane.m * 2
+            y: mediaPane.strip ? (mediaPane.height - height - (root.hasMedia ? progressBar.height + mediaPane.uh * 0.04 : 0)) / 2
+                               : (root.hasMedia ? progressBar.y - height - mediaPane.m * 0.8
+                                                : art.height * 0.62)
+            spacing: mediaPane.uh * 0.012
+            Text {
+                visible: root.hasMedia
+                width: parent.width; elide: Text.ElideRight
+                color: root.chromeFg; font.bold: true
+                font.pixelSize: Math.round(mediaPane.strip ? mediaPane.height * 0.2 : mediaPane.uh * 0.085)
+                text: root.hasMedia ? (root.mediaSrc.title !== "" ? root.mediaSrc.title : "Unknown track") : ""
+            }
+            Text {
+                width: parent.width; elide: Text.ElideRight
+                horizontalAlignment: !root.hasMedia && !mediaPane.strip ? Text.AlignHCenter : Text.AlignLeft
+                color: root.chromeDim
+                font.pixelSize: Math.round(mediaPane.strip ? mediaPane.height * 0.15 : mediaPane.uh * 0.06)
+                // Without a music player the card stays empty but for this line.
+                text: root.hasMedia ? (root.mediaSrc.artist + (root.mediaSrc.album !== "" ? " · " + root.mediaSrc.album : ""))
+                                    : qsTr("No music player open")
             }
         }
     }
@@ -2220,7 +2514,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight; color: root.fg
                 font.pixelSize: parent.height * 0.48; font.bold: true
-                text: qsTr("Up next") + (root.hasMedia && media.title ? "  ·  " + media.title : "")
+                text: qsTr("Up next") + (root.hasMedia && root.mediaSrc.title ? "  ·  " + root.mediaSrc.title : "")
             }
             Rectangle {
                 id: closeQ
@@ -2239,7 +2533,7 @@ Rectangle {
             anchors.bottom: parent.bottom; anchors.bottomMargin: root.pad
             anchors.leftMargin: root.pad; anchors.rightMargin: root.pad
             clip: true
-            model: root.hasMedia ? media.queue : []
+            model: root.hasMedia ? root.mediaSrc.queue : []
             delegate: Rectangle {
                 width: queueList.width; height: root.unit * 0.105
                 color: qRow.pressed ? root.surface2 : "transparent"
@@ -2272,7 +2566,7 @@ Rectangle {
                 MouseArea {
                     id: qRow
                     anchors.fill: parent
-                    onClicked: { media.goToTrack(modelData.id); root.showQueue = false }
+                    onClicked: { root.mediaSrc.goToTrack(modelData.id); root.showQueue = false }
                 }
             }
             Text {
