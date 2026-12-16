@@ -16,6 +16,7 @@ class QImage;
 
 class AppRegistry;
 class CarScreen;
+class TileStore;
 class MprisController;
 class PhoneManager;
 class LedController;
@@ -52,9 +53,21 @@ class Controller : public QObject
     Q_PROPERTY(bool usbAutoStart READ usbAutoStart WRITE setUsbAutoStart NOTIFY usbAutoStartChanged)
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
-    // Map tiles and routing server; "" = the defaults (OpenStreetMap tiles,
-    // the public OSRM demo server). tileUrl is a template with {z} {x} {y}
-    // (and optionally {s}); an API key goes in the URL.
+    // The map tile provider: one of tileProviders ([{id, name, about,
+    // needsKey, keySite, installed}]) by id; tileKey is the API key of the
+    // chosen one. A provider that can't be used yet (no key, a bad custom
+    // URL) leaves OpenStreetMap on the map: tileFallback is then true.
+    Q_PROPERTY(QVariantList tileProviders READ tileProviders CONSTANT)
+    Q_PROPERTY(QString tileProvider READ tileProvider WRITE setTileProvider NOTIFY tileProviderChanged)
+    Q_PROPERTY(QString tileKey READ tileKey WRITE setTileKey NOTIFY tileKeyChanged)
+    Q_PROPERTY(bool tileFallback READ tileFallback NOTIFY tileFallbackChanged)
+    // Double-resolution tiles where the provider has them: the car map then
+    // shows text and roads twice the size (on by default).
+    Q_PROPERTY(bool tileHiRes READ tileHiRes WRITE setTileHiRes NOTIFY tileHiResChanged)
+    // The custom provider's URL: a template with {z} {x} {y} (and optionally
+    // {s}); an API key goes in the URL. Routing server: "" = the public OSRM
+    // demo server, "tomtom" = TomTom's routing with the traffic key (the
+    // default once that key is set).
     Q_PROPERTY(QString tileUrl READ tileUrl WRITE setTileUrl NOTIFY tileUrlChanged)
     Q_PROPERTY(QString routingUrl READ routingUrl WRITE setRoutingUrl NOTIFY routingUrlChanged)
     Q_PROPERTY(double batteryCapacityKwh READ batteryCapacityKwh WRITE setBatteryCapacityKwh NOTIFY batteryCapacityKwhChanged)
@@ -113,6 +126,14 @@ public:
     void setTrafficKey(const QString &key);
     bool trafficEnabled() const;
     void setTrafficEnabled(bool on);
+    QVariantList tileProviders() const;
+    QString tileProvider() const;
+    void setTileProvider(const QString &id);
+    QString tileKey() const;
+    void setTileKey(const QString &key);
+    bool tileFallback() const { return m_tileFallback; }
+    bool tileHiRes() const;
+    void setTileHiRes(bool on);
     QString tileUrl() const;
     void setTileUrl(const QString &url);
     QString routingUrl() const;
@@ -123,6 +144,8 @@ public:
     // true = heading-up); persisted so it survives restarts like the traffic toggle.
     bool mapHeadingUp() const;
     void setMapHeadingUp(bool on);
+    bool mapTilt() const;                  // the car map's 3D view (set from the car screen)
+    void setMapTilt(bool on);
     // EV usable battery capacity (kWh), entered by the user; 0 = not set.
     double batteryCapacityKwh() const;
     void setBatteryCapacityKwh(double kwh);
@@ -168,6 +191,10 @@ signals:
     void usbAutoStartChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
+    void tileProviderChanged();
+    void tileKeyChanged();
+    void tileFallbackChanged();
+    void tileHiResChanged();
     void tileUrlChanged();
     void routingUrlChanged();
     void batteryCapacityKwhChanged();
@@ -184,7 +211,8 @@ private:
     void startUsbAuto();                  // wired Android Auto for a plugged cable
     void syncAutostartService();          // the user unit running carfish-autostartd
     void syncPreferredPlayer();
-    void syncMapServers();                 // effective tile/routing URLs to the car map           // tell MPRIS which player the user chose
+    void syncMapServers();                 // effective tile/routing URLs to the car map
+    void wakeOsmScout();                   // start OSM Scout Server and keep it running
     void setState(const QString &state);
     void scrubOldLog();
     void startSession(carfish::Transport *transport);
@@ -229,6 +257,8 @@ private:
     QPointer<QNetworkReply> m_coverReply;
     QUrl m_carQml = QUrl::fromLocalFile(QStringLiteral("/usr/share/carfish/carqml/CarMain.qml"));
     CarScreen *m_screen;
+    TileStore *m_tiles;          // offline map areas; QML "tileStore"
+    bool m_tileFallback = false; // the chosen provider isn't usable, OpenStreetMap shows
     QQmlNetworkAccessManagerFactory *m_namFactory = nullptr; // sets the OSM User-Agent
     carfish::WirelessSetup *m_wireless = nullptr;
     carfish::UsbGadgetClient *m_usbHelper = nullptr; // wired AA: privileged gadget switch

@@ -41,13 +41,28 @@ class CarScreen : public QObject
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
-    // Map tile URL template ({z}/{x}/{y}, optional {s}) and OSRM routing server,
+    // Map tile URL template ({z}/{x}/{y}, optional {s}) and OSRM routing server
+    // (or "tomtom" for TomTom's routing with the traffic key),
     // from the phone settings; always valid (the defaults when unset).
     Q_PROPERTY(QString tileUrl READ tileUrl NOTIFY tileUrlChanged)
+    // The tile provider's credit line and the finest zoom level it serves
+    // (the map enlarges that level when zoomed in further).
+    Q_PROPERTY(QString tileAttribution READ tileAttribution NOTIFY tileUrlChanged)
+    Q_PROPERTY(int tileMaxZoom READ tileMaxZoom NOTIFY tileUrlChanged)
+    // The provider's night-style tiles ("" = none: the map dims the day tiles).
+    Q_PROPERTY(QString tileNightUrl READ tileNightUrl NOTIFY tileUrlChanged)
+    // Both again as double-resolution tiles ("" = none, or switched off).
+    Q_PROPERTY(QString tileHiUrl READ tileHiUrl NOTIFY tileUrlChanged)
+    Q_PROPERTY(QString tileHiNightUrl READ tileHiNightUrl NOTIFY tileUrlChanged)
+    // Seconds of driving the map may load ahead of the car (0 = the view and
+    // a margin only): what the provider's terms allow.
+    Q_PROPERTY(int tileLookAhead READ tileLookAhead NOTIFY tileUrlChanged)
     Q_PROPERTY(QString routingUrl READ routingUrl NOTIFY routingUrlChanged)
     // Map orientation (false = north-up, true = heading-up), toggled by the compass
     // button on the car map and persisted by the Controller.
     Q_PROPERTY(bool mapHeadingUp READ mapHeadingUp WRITE setMapHeadingUp NOTIFY mapHeadingUpChanged)
+    // 3D: the heading-up map laid back, as seen from behind the car.
+    Q_PROPERTY(bool mapTilt READ mapTilt WRITE setMapTilt NOTIFY mapTiltChanged)
     // Last GPS position (x = latitude, y = longitude; null = none yet), kept
     // across starts so the map opens where the car was, from cached tiles.
     Q_PROPERTY(QPointF lastFix READ lastFix WRITE setLastFix NOTIFY lastFixChanged)
@@ -89,12 +104,30 @@ public:
     void setTrafficKey(const QString &key);
     bool trafficEnabled() const { return m_trafficEnabled; }
     void setTrafficEnabled(bool on);
-    QString tileUrl() const { return m_tileUrl; }
-    void setTileUrl(const QString &url);
+    // Where the map's tiles come from: what the chosen provider offers.
+    struct TileSource {
+        QString url, nightUrl, hiUrl, hiNightUrl, attribution;
+        int maxZoom = 19;
+        int lookAhead = 0;
+        bool operator==(const TileSource &o) const {
+            return url == o.url && nightUrl == o.nightUrl && hiUrl == o.hiUrl && hiNightUrl == o.hiNightUrl
+                && attribution == o.attribution && maxZoom == o.maxZoom && lookAhead == o.lookAhead;
+        }
+    };
+    QString tileUrl() const { return m_tiles.url; }
+    QString tileAttribution() const { return m_tiles.attribution; }
+    int tileMaxZoom() const { return m_tiles.maxZoom; }
+    int tileLookAhead() const { return m_tiles.lookAhead; }
+    QString tileNightUrl() const { return m_tiles.nightUrl; }
+    QString tileHiUrl() const { return m_tiles.hiUrl; }
+    QString tileHiNightUrl() const { return m_tiles.hiNightUrl; }
+    void setTileSource(const TileSource &source);
     QString routingUrl() const { return m_routingUrl; }
     void setRoutingUrl(const QString &url);
     bool mapHeadingUp() const { return m_mapHeadingUp; }
     void setMapHeadingUp(bool on);
+    bool mapTilt() const { return m_mapTilt; }
+    void setMapTilt(bool on);
     QPointF lastFix() const { return m_lastFix; }
     void setLastFix(const QPointF &fix);
 
@@ -149,6 +182,7 @@ signals:
     void tileUrlChanged();
     void routingUrlChanged();
     void mapHeadingUpChanged();
+    void mapTiltChanged();
     void lastFixChanged();
     void placesChanged();
     void energyChanged();
@@ -176,9 +210,10 @@ private:
     bool m_rightHandDrive = false;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
-    QString m_tileUrl;
+    TileSource m_tiles;
     QString m_routingUrl;
     bool m_mapHeadingUp = false;
+    bool m_mapTilt = false;
     QPointF m_lastFix;
     double m_evCapacityKwh = 0;
     QVariantMap m_places;

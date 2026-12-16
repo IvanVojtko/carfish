@@ -87,13 +87,21 @@ else()
     set(OPENH264_OBJDIR ${CMAKE_BINARY_DIR}/openh264-obj)
     set(OPENH264_LIB ${OPENH264_OBJDIR}/libopenh264.a)
     file(MAKE_DIRECTORY ${OPENH264_OBJDIR})
+    # x86 (the emulator) assembles with nasm; without it, build the C code only.
+    set(OPENH264_ASM)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "86")
+        find_program(NASM_PROGRAM nasm)
+        if(NOT NASM_PROGRAM)
+            set(OPENH264_ASM USE_ASM=No)
+        endif()
+    endif()
     add_custom_command(
         OUTPUT ${OPENH264_LIB}
         COMMAND ${CMAKE_COMMAND} -E env make -f ${OPENH264_SRC}/Makefile
                 SRC_PATH=${OPENH264_SRC}/ libopenh264.a
                 CC=${CMAKE_C_COMPILER} CXX=${CMAKE_CXX_COMPILER}
                 CCAS=${CMAKE_C_COMPILER} AR=${CMAKE_AR}
-                BUILDTYPE=Release V=No
+                BUILDTYPE=Release V=No ${OPENH264_ASM}
         WORKING_DIRECTORY ${OPENH264_OBJDIR}
         COMMENT "Building bundled openh264 static library"
         VERBATIM)
@@ -119,6 +127,9 @@ add_executable(carfish
     src/media/carscreen.cpp
     src/media/navbridge.cpp
     src/led/ledcontroller.cpp
+    src/map/tilearea.cpp
+    src/map/tileproviders.cpp
+    src/map/tilestore.cpp
 )
 target_compile_definitions(carfish PRIVATE
     $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:QT_QML_DEBUG>

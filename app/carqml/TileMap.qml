@@ -12,6 +12,7 @@ Item {
     clip: true
     function mlog(s) { if (typeof carScreen !== "undefined" && carScreen) carScreen.log("map: " + s); else console.log("map: " + s) }
     property bool _tileErrLogged: false
+    property bool _tilesOkLogged: false
     property bool _trafficErrLogged: false
     property bool _fixLogged: false
     Component.onCompleted: {
@@ -23,9 +24,11 @@ Item {
             _rLat = last.x; _rLon = last.y
             zoom = drivingZoom
         }
+        _applyGrid(_grid)
         mlog("TileMap loaded; tiles from " + (tileUrl.match(/^[a-z]+:\/\/[^\/?]+/) || ["?"])[0]
-             + ", routing via " + (routingUrl.match(/^[a-z]+:\/\/[^\/?]+/) || ["?"])[0]
-             + " tiles=" + _tiles.length
+             + ", routing via " + (_ttRouting ? "TomTom (live traffic)"
+                                               : (routeUrl("", "").match(/^[a-z]+:\/\/[^\/?]+/) || ["?"])[0])
+             + " tiles=" + _tileCount
              + (last && (last.x !== 0 || last.y !== 0) ? " (from last position)" : ""))
     }
     property real _fixSavedAt: 0   // when lastFix was last stored (ms)
@@ -57,11 +60,25 @@ Item {
         zoom = Math.max(4, Math.min(19, zoom + d))
         _manualZoomUntil = Date.now() + 30000
     }
+    // Zooms out with speed: one level from 60 km/h, two from 100. Zooming
+    // back in waits until the speed is 12 km/h under the threshold, and no
+    // step follows another within 15 s, so a speed that hovers around a
+    // threshold doesn't keep redrawing the map.
+    property double _autoZoomAt: 0
     function _autoZoom() {
-        if (!navigating || !follow || Date.now() < _manualZoomUntil) { _zoomVotes = 0; return }
-        var want = speedKmh < 60 ? navZoom : (speedKmh < 100 ? navZoom - 1 : navZoom - 2)
-        if (want === zoom) { _zoomVotes = 0; return }
-        if (++_zoomVotes >= 3) { zoom = want; _zoomVotes = 0 } // 3 fixes in a row: no flicker
+        if (!navigating || !follow || Date.now() < _manualZoomUntil) { _zoomVotes = 0; _aheadZoom = -1; return }
+        var step = Math.max(0, Math.min(2, navZoom - zoom))
+        if (speedKmh >= 100) step = 2
+        else if (speedKmh >= 60) step = (step === 2 && speedKmh >= 88) ? 2 : 1
+        else step = (step >= 1 && speedKmh >= 48) ? 1 : 0
+        var want = navZoom - step
+        if (want === zoom) { _zoomVotes = 0; _aheadZoom = -1; return }
+        _aheadZoom = want       // loaded ahead while the step waits
+        if (++_zoomVotes < 3 || Date.now() - _autoZoomAt < 15000) return   // 3 fixes in a row
+        _autoZoomAt = Date.now()
+        zoom = want
+        _aheadZoom = -1
+        _zoomVotes = 0
     }
     readonly property int tileSize: 256
     property bool night: (typeof carScreen !== "undefined" && carScreen) ? carScreen.nightMode : false
@@ -74,17 +91,54 @@ Item {
                              ? osmTileHost + "{z}/{x}/{y}.png"
                              : (typeof carScreen !== "undefined" && carScreen && carScreen.tileUrl)
                                ? carScreen.tileUrl : "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-    // OSRM-compatible routing server: "https://host[/prefix][/route/v1/<profile>][?key=...]".
+    // OSRM-compatible routing server: "https://host[/prefix][/route/v1/<profile>][?key=...]",
+    // or "tomtom": TomTom's routing with the traffic key (see _requestTomTom).
     property string routingUrl: (typeof carScreen !== "undefined" && carScreen && carScreen.routingUrl)
                                 ? carScreen.routingUrl : "https://router.project-osrm.org"
+    readonly property bool _ttRouting: routingUrl === "tomtom" && trafficKey !== ""
+    // The provider's own night style, when it has one: at night the map
+    // then shows those tiles instead of dimming the day ones.
+    property string tileNightUrl: (typeof carScreen !== "undefined" && carScreen && carScreen.tileNightUrl)
+                                  ? carScreen.tileNightUrl : ""
+    readonly property bool _nightTiles: night && tileNightUrl !== ""
+    // Double-resolution (512-pixel) tiles, where the provider has them and
+    // they are switched on. The map then draws the level one step coarser in
+    // cells twice the size: the same area as before, with text and roads
+    // twice as large, and every screen pixel still a tile pixel.
+    property string tileHiUrl: (typeof carScreen !== "undefined" && carScreen && carScreen.tileHiUrl)
+                               ? carScreen.tileHiUrl : ""
+    property string tileHiNightUrl: (typeof carScreen !== "undefined" && carScreen && carScreen.tileHiNightUrl)
+                                    ? carScreen.tileHiNightUrl : ""
+    readonly property string _tileTemplate: _nightTiles ? (tileHiNightUrl || tileNightUrl) : (tileHiUrl || tileUrl)
+    readonly property bool _hiRes: (_nightTiles ? tileHiNightUrl : tileHiUrl) !== ""
+    // The tile level drawn at zoom z.
+    function levelFor(z) { return Math.max(0, Math.min(z - (_hiRes ? 1 : 0), tileMaxZoom)) }
     function tileSrc(z, x, y) {
-        return tileUrl.split("{z}").join(z).split("{x}").join(x).split("{y}").join(y)
+        return _tileTemplate.split("{z}").join(z).split("{x}").join(x).split("{y}").join(y)
                       .split("{s}").join("abc".charAt((x + y) % 3))
     }
+    // The finest zoom level the provider serves; zoomed in further, that
+    // level is drawn enlarged.
+    property int tileMaxZoom: (typeof carScreen !== "undefined" && carScreen && carScreen.tileMaxZoom)
+                              ? carScreen.tileMaxZoom : 19
+    property string attribution: (typeof carScreen !== "undefined" && carScreen && carScreen.tileAttribution)
+                                 ? carScreen.tileAttribution : "© OpenStreetMap contributors"
+    // Areas downloaded on the phone (TileStore): a stored tile is loaded from
+    // its file instead of the network, and where a tile is missing a coarser
+    // stored one is drawn underneath, so the map is never blank offline.
+    property var store: (typeof tileStore !== "undefined" && tileStore) ? tileStore : null
+    // How many seconds of driving the map may load ahead of the car, along
+    // the route or straight on (see _aheadWanted). 0 for the providers whose
+    // terms rule out fetching more than the view and a margin, which is most
+    // public ones.
+    property int lookAhead: (typeof carScreen !== "undefined" && carScreen && carScreen.tileLookAhead)
+                            ? carScreen.tileLookAhead : 0
+    readonly property int _storeRev: store ? store.revision : 0
     // A route request URL: the server's own query (an API key) is kept and our
     // parameters are added; a pasted ".../route/v1/<profile>" keeps its profile.
     function routeUrl(coords, params) {
-        var base = routingUrl, query = "", profile = "driving"
+        var base = routingUrl === "tomtom" ? "https://router.project-osrm.org" : routingUrl
+        var query = "", profile = "driving"
         var q = base.indexOf("?")
         if (q >= 0) { query = base.substring(q + 1); base = base.substring(0, q) }
         base = base.replace(/\/+$/, "")
@@ -100,6 +154,29 @@ Item {
     // Controller, so the choice survives restarts); _dispHeading is the heading used.
     property bool headingUp: (typeof carScreen !== "undefined" && carScreen) ? carScreen.mapHeadingUp : false
     property real _dispHeading: 0
+    // 3D: the heading-up map laid back, seen from behind and above the car,
+    // so the road ahead runs up the screen into the distance. The same flat
+    // tiles under a perspective; the compass button in CarMain cycles north-up,
+    // heading-up, 3D (carScreen.mapTilt, persisted like the orientation).
+    property bool tilt: (typeof carScreen !== "undefined" && carScreen && carScreen.mapTilt) ? true : false
+    readonly property bool _tilted: tilt && headingUp
+    // The eye of a QtQuick rotation is 1024 pixels in front of the screen.
+    // The angle puts the horizon at 1.9 times the car's height on screen:
+    // well above the top edge, so the map ends in haze, not in a line.
+    readonly property real _eye: 1024
+    readonly property real _carTop: Math.max(1, height / 2 + focusY)       // pixels from the car to the top edge
+    readonly property real _tiltMax: Math.max(28, Math.min(52, Math.atan(_eye / (1.9 * _carTop)) * 180 / Math.PI))
+    property real _tiltDeg: _tilted ? _tiltMax : 0
+    Behavior on _tiltDeg { NumberAnimation { duration: 350; easing.type: Easing.InOutQuad } }
+    // How far from the car (pixels on the flat map) the tilted view shows
+    // ground: to the top corners of the screen. 0 when flat.
+    readonly property real _reach: {
+        if (!_tilted || width <= 0) return 0
+        var a = _tiltMax * Math.PI / 180, y = _carTop
+        var ahead = y * _eye / (_eye * Math.cos(a) - y * Math.sin(a))
+        var side = (width / 2 + Math.abs(focusX)) * (_eye + ahead * Math.sin(a)) / _eye
+        return Math.ceil(Math.sqrt(ahead * ahead + side * side))
+    }
     // Current speed in km/h from the GPS fix (-1 until known / when invalid), so
     // CarMain can show a Google-Maps-style speedometer in the corner.
     property int speedKmh: -1
@@ -249,9 +326,10 @@ Item {
     // laid over the base map for exactly the area on screen (which follows the car).
     property string trafficKey: (typeof carScreen !== "undefined" && carScreen) ? carScreen.trafficKey : ""
     property bool trafficOn: (typeof carScreen !== "undefined" && carScreen) ? carScreen.trafficEnabled : false
-    function trafficUrl(z, x, y) {
+    // big: the tile is drawn in a double-size cell, so ask for 512 pixels.
+    function trafficUrl(z, x, y, big) {
         return "https://api.tomtom.com/traffic/map/4/tile/flow/relative/"
-             + z + "/" + x + "/" + y + ".png?key=" + trafficKey
+             + z + "/" + x + "/" + y + ".png?key=" + trafficKey + (big ? "&tileSize=512" : "")
     }
 
     // --- navigation API (consumed by CarMain via navMap) ---
@@ -269,6 +347,15 @@ Item {
     // 0 none, 1 straight, 2/3 slight left/right, 4/5 left/right, 6/7 sharp
     // left/right, 8/9 u-turn (left/right-hand traffic). Empty when unknown.
     property var nextLanes: []
+    // What the turn card names when the instruction's own road isn't it:
+    // "Exit 8 · Airport" for a motorway exit. Empty otherwise.
+    property string nextRoad: ""
+    // Seconds of traffic delay on the rest of the route (TomTom routing).
+    property int trafficDelayS: 0
+    // A faster route on offer: {saveS, inM (where it leaves ours), until,
+    // route}, or null. takeFasterRoute() switches to it; it goes away by
+    // itself before its turn-off, and isn't offered again for a while.
+    property var fasterRoute: null
     property int remainingM: 0
     property int remainingS: 0
     property string etaText: ""
@@ -301,6 +388,12 @@ Item {
     property int _offCount: 0                  // consecutive off-route GPS samples
     property double _lastReroute: 0            // ms timestamp of the last reroute
     property bool _rerouting: false            // a reroute request is in flight
+    property int _routeGen: 0                  // counts route requests: a late answer is dropped
+    property int _routeRev: 0                  // counts routes applied (repaints the line)
+    property bool _routeTT: false              // the route in use came from TomTom
+    property var _jams: []                     // slow stretches: [{a, b: route points, mag 0-4, delay s}]
+    property int _delayTotal: 0                // the whole route's traffic delay (s)
+    property var _routeCum: []                 // metres along the route at each of its points
     readonly property int offRouteM: 45        // metres off the line that counts as off-route
 
     // --- geocoding (Nominatim) + routing (OSRM) over plain HTTP. QtLocation's
@@ -537,13 +630,21 @@ Item {
         return gps.position.directionValid ? gps.position.direction : -1
     }
 
-    // Shared OSRM request used by the initial route and by re-routing. `bearing`
-    // (>=0) is our heading: OSRM then snaps the start to the road we are actually
-    // travelling on, in our direction — not merely the nearest road. Without it,
-    // just after leaving the planned road OSRM snaps back onto it and keeps
-    // routing us to the original route instead of the shortest path from here.
+    // The route request behind navigateTo and re-routing: TomTom when it is
+    // the chosen router (and falls back to OSRM when it fails), else OSRM.
+    // `bearing` (>=0) is our heading: the router then starts on the road we
+    // are actually travelling on, in our direction, not merely the nearest
+    // road. Without it, just after leaving the planned road the start snaps
+    // back onto it and the route leads back to the original one.
     function _requestRoute(from, coord, bearing) {
-        var useBearing = (bearing !== undefined && bearing >= 0)
+        var gen = ++_routeGen
+        from = _copyCoord(from); coord = _copyCoord(coord)
+        if (bearing === undefined) bearing = -1
+        if (_ttRouting) _requestTomTom(gen, from, coord, bearing)
+        else _requestOsrm(gen, from, coord, bearing)
+    }
+    function _requestOsrm(gen, from, coord, bearing) {
+        var useBearing = bearing >= 0
         var params = "overview=full&geometries=geojson&steps=true&continue_straight=false"
         if (useBearing)
             params += "&bearings=" + Math.round(bearing) + ",90;" // start heading ±90°, destination free
@@ -551,7 +652,7 @@ Item {
                            params)
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.readyState !== XMLHttpRequest.DONE || gen !== _routeGen) return
             var data = null
             if (xhr.status === 200) { try { data = JSON.parse(xhr.responseText) } catch (e) { data = null } }
             var haveRoute = data && data.routes && data.routes.length > 0
@@ -559,14 +660,358 @@ Item {
                 // No road matched our heading (noisy GPS / odd geometry): retry
                 // unconstrained rather than fail.
                 mlog("route: no segment for heading, retrying without bearing")
-                _requestRoute(from, coord, -1)
+                _requestOsrm(gen, from, coord, -1)
                 return
             }
             _rerouting = false
             if (!haveRoute) { summary = "No route"; mlog("route http " + xhr.status); return }
-            _applyRoute(data)
+            _applyRoute(_parseOsrm(data.routes[0]))
         }
         xhr.open("GET", url); xhr.send()
+    }
+
+    // --- TomTom routing: routes and arrival times that follow live traffic.
+    // Uses the traffic key. Instructions come coded (we word them ourselves,
+    // like the OSRM ones), with the lanes at each maneuver and the slow
+    // stretches of the route. ---
+    function _ttUrl(from, to, params) {
+        return "https://api.tomtom.com/routing/1/calculateRoute/"
+             + from.latitude.toFixed(6) + "," + from.longitude.toFixed(6) + ":"
+             + to.latitude.toFixed(6) + "," + to.longitude.toFixed(6)
+             + "/json?key=" + encodeURIComponent(trafficKey)
+             + "&traffic=true&travelMode=car&instructionsType=coded&sectionType=traffic&sectionType=lanes"
+             + params
+    }
+    // "HTTP 403, Forbidden" for the log; never the request itself (its key).
+    function _ttFailure(xhr) {
+        var code = ""
+        try { code = JSON.parse(xhr.responseText).detailedError.code || "" } catch (e) { }
+        return "HTTP " + xhr.status + (code ? ", " + code : "")
+    }
+    property var _ttPending: null      // {gen, xhr, from, coord, bearing} while a route request is out
+    Timer {   // Qt 5.6 requests never time out by themselves
+        id: ttWatch; interval: 12000
+        onTriggered: {
+            var p = tm._ttPending
+            if (!p) return
+            tm._ttPending = null
+            p.xhr.abort()
+            if (p.gen !== tm._routeGen) return
+            tm.mlog("TomTom routing gave no answer in 12 s: using the OSRM server")
+            tm._requestOsrm(p.gen, p.from, p.coord, p.bearing)
+        }
+    }
+    function _requestTomTom(gen, from, coord, bearing) {
+        var xhr = new XMLHttpRequest()
+        _ttPending = { gen: gen, xhr: xhr, from: from, coord: coord, bearing: bearing }
+        ttWatch.restart()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE || !_ttPending || _ttPending.xhr !== xhr) return
+            _ttPending = null
+            ttWatch.stop()
+            if (gen !== _routeGen) return
+            var data = null
+            if (xhr.status === 200) { try { data = JSON.parse(xhr.responseText) } catch (e) { data = null } }
+            if (!data || !data.routes || !data.routes.length) {
+                mlog("TomTom routing failed (" + _ttFailure(xhr) + "): using the OSRM server")
+                _requestOsrm(gen, from, coord, bearing)
+                return
+            }
+            _rerouting = false
+            _applyRoute(_parseTomTom(data.routes[0]))
+        }
+        xhr.open("GET", _ttUrl(from, coord, bearing >= 0 ? "&vehicleHeading=" + (Math.round(bearing) % 360) : ""))
+        xhr.send()
+    }
+
+    // A TomTom route as _applyRoute takes it.
+    function _parseTomTom(r) {
+        var coords = [], i, legs = r.legs || []
+        for (var l = 0; l < legs.length; l++) {
+            var pts = legs[l].points || []
+            for (i = 0; i < pts.length; i++) coords.push([pts[i].longitude, pts[i].latitude])
+        }
+        var sum = r.summary || {}, secs = r.sections || [], lanes = [], jams = []
+        for (i = 0; i < secs.length; i++) {
+            var sc = secs[i]
+            if (sc.sectionType === "LANES") lanes.push(sc)
+            else if (sc.sectionType === "TRAFFIC" && sc.endPointIndex > sc.startPointIndex
+                     && (sc.simpleCategory === "JAM" || sc.delayInSeconds > 0))
+                jams.push({ a: sc.startPointIndex, b: sc.endPointIndex,
+                            mag: sc.magnitudeOfDelay || 0, delay: sc.delayInSeconds || 0 })
+        }
+        var ins = (r.guidance && r.guidance.instructions) || [], steps = []
+        for (i = 0; i < ins.length; i++) {
+            var n = ins[i]
+            if (!n.point) continue
+            var next = i + 1 < ins.length ? ins[i + 1].routeOffsetInMeters : sum.lengthInMeters
+            steps.push({ text: _ttText(n), label: _ttLabel(n), dir: _ttDir(n),
+                         lon: n.point.longitude, lat: n.point.latitude,
+                         dist: Math.max(0, (next || 0) - (n.routeOffsetInMeters || 0)),
+                         t: n.travelTimeInSeconds || 0, idx: n.pointIndex || 0,
+                         navType: _ttNavType(n), exit: n.roundaboutExitNumber || 0,
+                         road: n.street || (n.roadNumbers && n.roadNumbers.length ? n.roadNumbers[0] : ""),
+                         lanes: _ttLanes(lanes, n) })
+        }
+        return { coords: coords, steps: steps, distance: sum.lengthInMeters || 0,
+                 duration: sum.travelTimeInSeconds || 0, delay: sum.trafficDelayInSeconds || 0,
+                 jams: jams, tt: true }
+    }
+    function _ttSide(n) {   // -1 left, 1 right, for the maneuvers that only say "exit" or "ramp"
+        var a = n.turnAngleInDecimalDegrees || 0
+        return a < 0 ? -1 : (a > 0 ? 1 : (n.drivingSide === "LEFT" ? -1 : 1))
+    }
+    // TomTom maneuver -> the turn card's arrow (see _dirOf).
+    function _ttDir(n) {
+        switch (n.maneuver) {
+        case "TURN_RIGHT": case "ARRIVE_RIGHT": return 4
+        case "BEAR_RIGHT": case "KEEP_RIGHT": case "MOTORWAY_EXIT_RIGHT": return 3
+        case "SHARP_RIGHT": return 5
+        case "TURN_LEFT": case "ARRIVE_LEFT": return 9
+        case "BEAR_LEFT": case "KEEP_LEFT": case "MOTORWAY_EXIT_LEFT": return 10
+        case "SHARP_LEFT": return 8
+        case "MAKE_UTURN": case "TRY_MAKE_UTURN": return 6
+        case "ROUNDABOUT_CROSS": case "ROUNDABOUT_RIGHT": case "ROUNDABOUT_LEFT": case "ROUNDABOUT_BACK":
+            return n.drivingSide === "LEFT" ? 9 : 4
+        case "TAKE_EXIT": case "ENTER_MOTORWAY": case "ENTER_FREEWAY": case "ENTER_HIGHWAY":
+        case "ENTRANCE_RAMP": case "SWITCH_PARALLEL_ROAD": case "SWITCH_MAIN_ROAD":
+            return _ttSide(n) < 0 ? 10 : 3
+        default: return 1
+        }
+    }
+    // TomTom maneuver -> Android Auto NavigationType (see _navTypeOf).
+    function _ttNavType(n) {
+        var rightHand = n.drivingSide !== "LEFT", left = _ttSide(n) < 0
+        switch (n.maneuver) {
+        case "DEPART": return 1
+        case "ARRIVE": return 39
+        case "ARRIVE_LEFT": return 41
+        case "ARRIVE_RIGHT": return 42
+        case "KEEP_LEFT": return n.junctionType === "BIFURCATION" ? 25 : 3
+        case "KEEP_RIGHT": return n.junctionType === "BIFURCATION" ? 26 : 4
+        case "BEAR_LEFT": return 5
+        case "BEAR_RIGHT": return 6
+        case "TURN_LEFT": return 7
+        case "TURN_RIGHT": return 8
+        case "SHARP_LEFT": return 9
+        case "SHARP_RIGHT": return 10
+        case "MAKE_UTURN": case "TRY_MAKE_UTURN": return rightHand ? 11 : 12
+        case "ENTER_MOTORWAY": case "ENTER_FREEWAY": case "ENTER_HIGHWAY": case "ENTRANCE_RAMP":
+            return left ? 13 : 14
+        case "TAKE_EXIT": return left ? 21 : 22
+        case "MOTORWAY_EXIT_LEFT": return 21
+        case "MOTORWAY_EXIT_RIGHT": return 22
+        case "SWITCH_PARALLEL_ROAD": case "SWITCH_MAIN_ROAD": return left ? 3 : 4
+        case "TAKE_FERRY": return 37
+        case "ROUNDABOUT_CROSS": case "ROUNDABOUT_RIGHT": case "ROUNDABOUT_LEFT": case "ROUNDABOUT_BACK":
+            return rightHand ? 34 : 32
+        default: return 36
+        }
+    }
+    // The instruction in the words the OSRM steps use (see _stepText).
+    function _ttText(n) {
+        var name = n.street || (n.roadNumbers && n.roadNumbers.length ? n.roadNumbers[0] : "")
+        var sign = n.signpostText || ""
+        var onto = name ? " onto " + name : (sign ? " toward " + sign : "")
+        switch (n.maneuver) {
+        case "DEPART": return "Head out" + (name ? " on " + name : "")
+        case "ARRIVE": return "Arrive at destination"
+        case "ARRIVE_LEFT": return "Arrive at destination, on the left"
+        case "ARRIVE_RIGHT": return "Arrive at destination, on the right"
+        case "FOLLOW": return "Continue" + (name ? " on " + name : (sign ? " toward " + sign : ""))
+        case "KEEP_RIGHT": return "Keep right" + onto
+        case "KEEP_LEFT": return "Keep left" + onto
+        case "BEAR_RIGHT": return "Turn slight right" + onto
+        case "BEAR_LEFT": return "Turn slight left" + onto
+        case "TURN_RIGHT": return "Turn right" + onto
+        case "TURN_LEFT": return "Turn left" + onto
+        case "SHARP_RIGHT": return "Turn sharp right" + onto
+        case "SHARP_LEFT": return "Turn sharp left" + onto
+        case "MAKE_UTURN": case "TRY_MAKE_UTURN": return "Make a U-turn" + onto
+        case "ENTER_MOTORWAY": case "ENTER_FREEWAY": case "ENTER_HIGHWAY": case "ENTRANCE_RAMP":
+            return "Take the ramp" + onto
+        case "TAKE_EXIT": case "MOTORWAY_EXIT_LEFT": case "MOTORWAY_EXIT_RIGHT":
+            return "Take " + (n.exitNumber ? "exit " + n.exitNumber : "the exit")
+                 + (sign ? " toward " + sign : onto)
+        case "TAKE_FERRY": return "Take the ferry"
+        case "SWITCH_PARALLEL_ROAD": return "Switch to the parallel road"
+        case "SWITCH_MAIN_ROAD": return "Switch to the main road"
+        case "ROUNDABOUT_CROSS": case "ROUNDABOUT_RIGHT": case "ROUNDABOUT_LEFT": case "ROUNDABOUT_BACK":
+            var ex = n.roundaboutExitNumber || 0
+            var nth = ex === 1 ? "1st" : ex === 2 ? "2nd" : ex === 3 ? "3rd" : ex + "th"
+            return "At the roundabout, " + (ex > 0 ? "take the " + nth + " exit" : "exit") + onto
+        default: return "Continue" + onto
+        }
+    }
+    function _ttLabel(n) {
+        if (!n.exitNumber || !/EXIT/.test(n.maneuver || "")) return ""
+        var where = n.signpostText || n.street || (n.roadNumbers && n.roadNumbers.length ? n.roadNumbers[0] : "")
+        return "Exit " + n.exitNumber + (where ? " · " + where : "")
+    }
+    // The lanes leading up to an instruction's point, as _lanesOf gives them.
+    function _ttLanes(sections, n) {
+        var at = n.pointIndex, found = null
+        for (var i = 0; i < sections.length; i++)
+            if (at >= sections[i].startPointIndex && at <= sections[i].endPointIndex + 1) found = sections[i]
+        if (!found || !found.lanes) return []
+        var shapes = { STRAIGHT: 1, SLIGHT_LEFT: 2, SLIGHT_RIGHT: 3, LEFT: 4, RIGHT: 5,
+                       SHARP_LEFT: 6, SHARP_RIGHT: 7, LEFT_U_TURN: 8, RIGHT_U_TURN: 9 }
+        var out = []
+        for (i = 0; i < found.lanes.length; i++) {
+            var ln = found.lanes[i], ds = ln.directions || [], dirs = []
+            for (var j = 0; j < ds.length; j++)
+                dirs.push({ shape: shapes[ds[j]] || 0, hl: ln.follow === ds[j] })
+            if (!dirs.length) dirs.push({ shape: 0, hl: false })
+            out.push(dirs)
+        }
+        return out
+    }
+
+    // Traffic on the way. Every few minutes (longer on a long trip) the rest
+    // of the route goes back to TomTom as the reference: the answer is that
+    // same route with the traffic as it is now, which replaces ours (its
+    // arrival time, its slow stretches), and up to two other routes. One
+    // that saves enough time is offered (fasterRoute); nothing changes the
+    // road being driven unless the driver takes it.
+    property double _trafficAt: 0          // when the route's traffic was last asked for (ms)
+    property var _trafficXhr: null
+    property double _trafficSent: 0
+    property double _fasterMutedUntil: 0   // no new offer before this (ms) ...
+    property int _fasterShown: 0           // ... unless it saves 3 min more than this one did (s)
+    Timer {
+        interval: 20000; repeat: true
+        running: tm.navigating && tm._routeTT
+        onTriggered: tm._trafficTick()
+    }
+    function _trafficEvery() { return Math.max(5, Math.min(15, remainingM / 40000)) * 60000 }
+    function _trafficTick() {
+        var now = Date.now()
+        if (_trafficXhr && now - _trafficSent > 25000) {   // no timeout in Qt 5.6
+            var x = _trafficXhr; _trafficXhr = null; x.abort()
+            mlog("traffic update: no answer in 25 s")
+        }
+        if (fasterRoute && now > fasterRoute.until) fasterRoute = null
+        if (_trafficXhr || _rerouting || _offCount > 0 || !_ttRouting || !_destCoord
+                || remainingM < 3000 || now - _trafficAt < _trafficEvery())
+            return
+        var p = gps.position
+        if (p.latitudeValid && p.longitudeValid) _refreshTraffic(_copyCoord(p.coordinate))
+    }
+    function _refreshTraffic(here) {
+        var c = _routeCoords, seg = _segNear(c, here.longitude, here.latitude, 0, c.length - 1)
+        if (seg.d > offRouteM || seg.at + 2 >= c.length) return
+        _routeAt = seg.at
+        // The reference: the route from the point just ahead of the car (one
+        // behind it sends the reconstruction on a detour), thinned to a
+        // point every 60-150 m so a long trip stays a small request.
+        var from = seg.at + 1, left = _routeCum[c.length - 1] - _routeCum[from]
+        var gap = Math.max(60, Math.min(150, left / 3000)), pts = [], last = -1
+        for (var i = from; i < c.length; i++) {
+            if (last >= 0 && i < c.length - 1 && _routeCum[i] - _routeCum[last] < gap) continue
+            pts.push({ latitude: c[i][1], longitude: c[i][0] })
+            last = i
+        }
+        var expect = left + _metres(here.longitude, here.latitude, c[from][0], c[from][1])
+        var mps = Math.max(0, speedKmh) / 3.6, gen = _routeGen
+        var xhr = new XMLHttpRequest()
+        _trafficXhr = xhr; _trafficSent = Date.now(); _trafficAt = _trafficSent
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE || xhr !== _trafficXhr) return
+            _trafficXhr = null
+            if (gen !== _routeGen || !navigating) return       // a new route since
+            var data = null
+            if (xhr.status === 200) { try { data = JSON.parse(xhr.responseText) } catch (e) { data = null } }
+            if (!data || !data.routes || !data.routes.length) {
+                mlog("traffic update failed (" + _ttFailure(xhr) + ")")
+                _trafficAt = Date.now() - _trafficEvery() + 120000     // again in 2 min
+                return
+            }
+            _applyTraffic(data.routes, expect)
+        }
+        xhr.open("POST", _ttUrl(here, _destCoord, "&maxAlternatives=2&alternativeType=anyRoute&minDeviationTime=20"
+                                                  + "&minDeviationDistance=" + Math.round(Math.max(400, mps * 25))))
+        xhr.setRequestHeader("Content-Type", "application/json")
+        xhr.send(JSON.stringify({ supportingPoints: pts }))
+    }
+    function _applyTraffic(routes, expect) {
+        var ref = _parseTomTom(routes[0])
+        // Ours only if it is as long as what is left of ours.
+        if (Math.abs(ref.distance - expect) > Math.max(300, expect * 0.02) || ref.steps.length === 0) {
+            mlog("traffic update: got a different route back (" + _fmtDist(ref.distance) + " for our "
+                 + _fmtDist(expect) + "), left as it was")
+            return
+        }
+        var was = remainingS
+        _applyRoute(ref, true)
+        var best = null, now = Date.now()
+        for (var i = 1; i < routes.length; i++) {
+            var s = routes[i].summary || {}
+            if (!s.travelTimeInSeconds || !(s.deviationDistance > 150)) continue
+            if (!best || s.travelTimeInSeconds < best.summary.travelTimeInSeconds) best = routes[i]
+        }
+        var save = best ? ref.duration - best.summary.travelTimeInSeconds : 0
+        var need = Math.max(120, Math.min(300, ref.duration * 0.04))
+        mlog("traffic update: " + _fmtTime(remainingS) + " left (was " + _fmtTime(was) + "), "
+             + Math.round(trafficDelayS / 60) + " min of it traffic, " + _jams.length + " slow stretches"
+             + (best ? "; another route " + (save >= 0 ? "saves " + Math.round(save) : "costs " + Math.round(-save)) + " s" : ""))
+        if (best && save >= need && (now >= _fasterMutedUntil || save >= _fasterShown + 180)) {
+            var dt = best.summary.deviationTime || 60
+            fasterRoute = { saveS: Math.round(save), inM: Math.round(best.summary.deviationDistance),
+                            until: now + Math.max(15, Math.min(90, dt - 10)) * 1000,
+                            route: _parseTomTom(best) }
+            _fasterShown = fasterRoute.saveS
+            _fasterMutedUntil = now + 15 * 60000
+        } else {
+            fasterRoute = null
+        }
+    }
+    function takeFasterRoute() {
+        var f = fasterRoute
+        fasterRoute = null
+        if (!f || !navigating || !_destCoord) return
+        var here = hereCoord(), c = f.route.coords
+        // Still on the part it shares with ours: switch at once. Else ask
+        // for the best route from where the car is now.
+        var seg = _segNear(c, here.longitude, here.latitude, 0, _reachIndex(c, f.inM + 1500))
+        if (seg.d <= offRouteM) {
+            ++_routeGen
+            mlog("faster route taken: saves " + Math.round(f.saveS / 60) + " min")
+            _applyRoute(f.route, true, f.inM + 1500)
+        } else {
+            mlog("faster route taken past its start: routing from here")
+            summary = "Rerouting…"
+            _requestRoute(here, _destCoord, _headingNow())
+        }
+    }
+    function dismissFasterRoute() { fasterRoute = null }
+
+    // Metres between two points close to each other.
+    function _metres(lon1, lat1, lon2, lat2) {
+        var k = Math.cos(lat1 * Math.PI / 180), dx = (lon2 - lon1) * k, dy = lat2 - lat1
+        return Math.sqrt(dx * dx + dy * dy) * 111320
+    }
+    // The segment of polyline c (between points `at` and at + 1, searched
+    // from..to) nearest to a position, and its distance in metres.
+    function _segNear(c, lon, lat, from, to) {
+        var k = Math.cos(lat * Math.PI / 180), best = -1, at = from
+        for (var i = from; i < to && i + 1 < c.length; i++) {
+            var ax = (c[i][0] - lon) * k, ay = c[i][1] - lat
+            var bx = (c[i + 1][0] - lon) * k, by = c[i + 1][1] - lat
+            var dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy
+            var t = len > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0
+            var px = ax + dx * t, py = ay + dy * t, d = px * px + py * py
+            if (best < 0 || d < best) { best = d; at = i }
+        }
+        return { at: at, d: best < 0 ? 1e9 : Math.sqrt(best) * 111320 }
+    }
+    // The index of the point `m` metres along polyline c.
+    function _reachIndex(c, m) {
+        var run = 0
+        for (var i = 1; i < c.length; i++) {
+            run += _metres(c[i - 1][0], c[i - 1][1], c[i][0], c[i][1])
+            if (run >= m) return i
+        }
+        return c.length - 1
     }
 
     // Recalculate the route from the current position when we have strayed off
@@ -587,52 +1032,101 @@ Item {
         _requestRoute(p.coordinate, _destCoord, _headingNow())
     }
 
-    // Shortest distance (metres) from a point to the route polyline. The OSRM
-    // geometry is dense (overview=full), so nearest-vertex is a good proxy.
+    // Shortest distance (metres) from a point to the route line: to its
+    // segments, not its points (a TomTom route has few points on a straight
+    // road). Looks around where the car was last; everywhere only if that
+    // says it is off the route.
     function _distanceToRoute(here) {
-        var best = -1, c = _routeCoords
-        for (var i = 0; i < c.length; i++) {
-            var d = here.distanceTo(QtPositioning.coordinate(c[i][1], c[i][0]))
-            if (best < 0 || d < best) best = d
-        }
-        return best
+        var c = _routeCoords, lon = here.longitude, lat = here.latitude
+        var near = _segNear(c, lon, lat, Math.max(0, _routeAt - 10), Math.min(c.length - 1, _routeAt + 100))
+        if (near.d > offRouteM) near = _segNear(c, lon, lat, 0, c.length - 1)
+        if (near.d <= offRouteM) _routeAt = near.at
+        return near.d
     }
 
-    function _applyRoute(data) {
-        if (!data.routes || data.routes.length === 0) { summary = "No route"; return }
-        var r = data.routes[0]
-        _routeCoords = (r.geometry && r.geometry.coordinates) ? r.geometry.coordinates : []
-        var steps = []
+    // An OSRM route as _applyRoute takes it: {coords [[lon, lat]], steps,
+    // distance m, duration s, delay s, jams, tt}. A step: {text, dir, lon,
+    // lat, dist: metres to the next step, t: seconds from the start, idx:
+    // its route point, navType, exit, road, lanes, label}.
+    function _parseOsrm(r) {
+        var coords = (r.geometry && r.geometry.coordinates) ? r.geometry.coordinates : []
+        var steps = [], t = 0, at = 0
         if (r.legs)
             for (var l = 0; l < r.legs.length; l++) {
                 var sl = r.legs[l].steps || []
                 for (var i = 0; i < sl.length; i++) {
                     var st = sl[i]
-                    if (!st.maneuver || !st.maneuver.location) continue
-                    steps.push({ text: _stepText(st), dir: _dirOf(st.maneuver),
-                                 lon: st.maneuver.location[0], lat: st.maneuver.location[1], dist: st.distance,
+                    if (!st.maneuver || !st.maneuver.location) { t += st.duration || 0; continue }
+                    // The maneuver's point on the line: the next one at its place.
+                    var lon = st.maneuver.location[0], lat = st.maneuver.location[1]
+                    for (var j = at; j < coords.length; j++)
+                        if (Math.abs(coords[j][0] - lon) < 2e-6 && Math.abs(coords[j][1] - lat) < 2e-6) { at = j; break }
+                    steps.push({ text: _stepText(st), label: "", dir: _dirOf(st.maneuver),
+                                 lon: lon, lat: lat, dist: st.distance, t: t, idx: at,
                                  // for the instrument cluster (NavBridge.setUpcoming)
                                  navType: _navTypeOf(st), exit: st.maneuver.exit || 0,
                                  road: st.name || "", lanes: _lanesOf(st) })
+                    t += st.duration || 0
                 }
             }
-        _steps = steps; _curStep = 0; _offCount = 0
-        _totalM = Math.round(r.distance); _totalS = Math.round(r.duration)
+        return { coords: coords, steps: steps, distance: r.distance || 0, duration: r.duration || 0,
+                 delay: 0, jams: [], tt: false }
+    }
+
+    // Takes a route into use. quiet: it replaces the one being driven (a
+    // traffic update, a faster route), so the view is left alone. The car
+    // may be past the route's first metres by the time it arrives (or, for a
+    // faster route taken late, up to catchUpM along it): the steps already
+    // behind it are skipped.
+    function _applyRoute(rt, quiet, catchUpM) {
+        var c = rt.coords, cum = [0], i
+        for (i = 1; i < c.length; i++)
+            cum.push(cum[i - 1] + _metres(c[i - 1][0], c[i - 1][1], c[i][0], c[i][1]))
+        _routeCum = cum
+        _routeCoords = c
+        _routeAt = 0
+        _jams = rt.jams; _delayTotal = rt.delay; _routeTT = rt.tt
+        var first = 0, p = gps.position
+        if (p.latitudeValid && p.longitudeValid && c.length > 1) {
+            var lon = p.coordinate.longitude, lat = p.coordinate.latitude
+            var seg = _segNear(c, lon, lat, 0, _reachIndex(c, catchUpM || 300))
+            if (seg.d <= offRouteM) {
+                _routeAt = seg.at
+                while (first < rt.steps.length - 1 && rt.steps[first].idx <= seg.at
+                       && _metres(lon, lat, rt.steps[first].lon, rt.steps[first].lat) > 25)
+                    first++
+            }
+        }
+        _steps = rt.steps; _curStep = first; _offCount = 0
+        _totalM = Math.round(rt.distance); _totalS = Math.round(rt.duration)
         remainingM = _totalM; remainingS = _totalS
-        etaText = Qt.formatTime(new Date(Date.now() + r.duration * 1000), "hh:mm")
-        summary = _fmtDist(r.distance) + " · " + _fmtTime(r.duration)
-        navigating = true; follow = true
-        if (Date.now() >= _manualZoomUntil) zoom = navZoom
+        trafficDelayS = rt.delay
+        etaText = Qt.formatTime(new Date(Date.now() + rt.duration * 1000), "hh:mm")
+        summary = _fmtDist(rt.distance) + " · " + _fmtTime(rt.duration)
+        _trafficAt = Date.now()
+        _routeRev++
+        if (!quiet) {
+            fasterRoute = null
+            _fasterMutedUntil = 0; _fasterShown = 0
+            navigating = true; follow = true
+            if (Date.now() >= _manualZoomUntil) zoom = navZoom
+        }
         _updateStep()
-        mlog("route ready: " + _routeCoords.length + " pts, " + steps.length + " steps")
+        if (!quiet || catchUpM)
+            mlog("route ready: " + c.length + " pts, " + rt.steps.length + " steps"
+                 + (rt.tt ? ", from TomTom: " + _fmtTime(rt.duration) + " with " + Math.round(rt.delay / 60)
+                            + " min of traffic, " + rt.jams.length + " slow stretches" : ""))
     }
 
     function clearRoute() {
         if (finalDest) { resumeDest = finalDest; finalDest = null }
         navigating = false
+        ++_routeGen            // an answer still on its way is for nobody
         _routeCoords = []; _steps = []; _curStep = 0; _destCoord = null
         _totalM = 0; _totalS = 0
-        summary = ""; nextInstruction = ""; nextDistance = ""; destinationLabel = ""
+        _jams = []; _delayTotal = 0; _routeTT = false; _routeCum = []; _routeRev++
+        trafficDelayS = 0; fasterRoute = null
+        summary = ""; nextInstruction = ""; nextDistance = ""; destinationLabel = ""; nextRoad = ""
         maneuverDir = 0; remainingM = 0; remainingS = 0; etaText = ""
         nextLanes = []
         zoom = drivingZoom
@@ -661,6 +1155,7 @@ Item {
         var s = _steps[_curStep]
         maneuverDir = s.dir
         nextInstruction = s.text
+        nextRoad = s.label || ""
         if (JSON.stringify(nextLanes) !== JSON.stringify(s.lanes || []))
             nextLanes = s.lanes || []
         var dm = here ? Math.round(here.distanceTo(QtPositioning.coordinate(s.lat, s.lon))) : s.dist
@@ -671,7 +1166,24 @@ Item {
         var rem = dm
         for (var i = _curStep; i < _steps.length; i++) rem += _steps[i].dist
         remainingM = Math.round(rem)
-        remainingS = (_totalM > 0) ? Math.round(_totalS * remainingM / _totalM) : _totalS
+        // Time left: what the route says is left after the next maneuver,
+        // plus the share of the stretch leading up to it (so a jam further
+        // on stays in the estimate until the car is through it).
+        if (s.t !== undefined && _totalS > 0) {
+            var before = _curStep > 0 ? _steps[_curStep - 1] : null
+            var frac = (before && before.dist > 0) ? Math.min(1, dm / before.dist) : 0
+            remainingS = Math.max(0, Math.round(_totalS - s.t + (before ? (s.t - before.t) * frac : 0)))
+        } else {
+            remainingS = (_totalM > 0) ? Math.round(_totalS * remainingM / _totalM) : _totalS
+        }
+        if (_jams.length && here) {
+            _advanceRoute(here.longitude, here.latitude)
+            var late = 0
+            for (var j = 0; j < _jams.length; j++) if (_jams[j].b > _routeAt) late += _jams[j].delay
+            trafficDelayS = Math.min(late, remainingS)
+        } else {
+            trafficDelayS = (_totalS > 0) ? Math.round(_delayTotal * remainingS / _totalS) : 0
+        }
         etaText = Qt.formatTime(new Date(Date.now() + remainingS * 1000), "hh:mm")
         summary = _fmtDist(remainingM) + " · " + _fmtTime(remainingS)
         if (typeof navBridge !== "undefined" && navBridge) {
@@ -858,33 +1370,362 @@ Item {
         var ts = tileSize
         var dx = (lon2tx(c.longitude, zoom) - lon2tx(_rLon, zoom)) * ts
         var dy = (lat2ty(c.latitude, zoom) - lat2ty(_rLat, zoom)) * ts
-        if (Math.abs(dx) > ts || Math.abs(dy) > ts || _tiles.length === 0) {
+        if (Math.abs(dx) > ts || Math.abs(dy) > ts || _tileCount === 0) {
+            // Which way the margin leans: changed in place, so that it is
+            // read by the grid this re-anchor builds and builds none itself.
+            var moving = speedKmh >= 20, h = _dispHeading * Math.PI / 180
+            _lead.x = moving ? Math.sin(h) : 0
+            _lead.y = moving ? -Math.cos(h) : 0
             _rLat = c.latitude
             _rLon = c.longitude
         }
     }
+    // The direction of travel as a unit vector on the map (x east, y south),
+    // or 0, 0 when slow or parked.
+    property var _lead: ({ x: 0, y: 0 })
 
-    // Tiles covering the canvas + a one-tile pad each side (so a sub-anchor
-    // translate of up to ~a tile still has tiles under the whole visible area).
-    function buildTiles(lat, lon, z, pad) {
-        if (width <= 0 || height <= 0) return []
-        var ts = tileSize, n = Math.pow(2, z)
-        var ox = lon2tx(lon, z) * ts - _canvas / 2
-        var oy = lat2ty(lat, z) * ts - _canvas / 2
-        var xa = Math.floor((ox - pad) / ts), xb = Math.floor((ox + _canvas + pad) / ts)
-        var ya = Math.floor((oy - pad) / ts), yb = Math.floor((oy + _canvas + pad) / ts)
-        var out = []
+    // Tiles covering the canvas + a margin (so a sub-anchor translate of up to
+    // ~a tile still has tiles under the whole visible area, and tiles load
+    // before they scroll into view). The margin is `pad` each side when
+    // parked; on the move it leans the way the car is going: up to twice
+    // `pad` ahead, half behind.
+    // Past the provider's finest level the grid is that level, enlarged.
+    // Returns {zoom, style, tiles, under}. A tile is {key, tx, ty, size, tz,
+    // txw, url}: cell (tx, ty) of `size` screen pixels, showing tile tz/txw/ty.
+    // under = what is drawn beneath the grid: coarser stored tiles for the
+    // cells whose own tile isn't stored, and the backdrop (see below).
+    // Stored tiles are day tiles in normal resolution. With night-style or
+    // double-resolution tiles the grid takes those from the network, and a
+    // stored tile goes underneath (dimmed at night: `dim`) for when the
+    // network has nothing. style: 1 = night tiles, + 2 = double resolution.
+    function buildTiles(lat, lon, z, pad, rev) {
+        var dark = _nightTiles, dim = dark ? 0.32 : 0, net = dark || _hiRes
+        var style = (dark ? 1 : 0) + (_hiRes ? 2 : 0)
+        if (width <= 0 || height <= 0) return { zoom: z, style: style, tiles: [], under: [] }
+        var dz = levelFor(z), n = Math.pow(2, dz)
+        var cs = tileSize * Math.pow(2, z - dz)           // one cell on screen
+        var ox = lon2tx(lon, z) * tileSize - _canvas / 2
+        var oy = lat2ty(lat, z) * tileSize - _canvas / 2
+        var lx = pad * _lead.x, ly = pad * _lead.y, half = pad / 2
+        var xa = Math.floor((ox - Math.max(half, pad - lx)) / cs)
+        var xb = Math.floor((ox + _canvas + Math.max(half, pad + lx)) / cs)
+        var ya = Math.floor((oy - Math.max(half, pad - ly)) / cs)
+        var yb = Math.floor((oy + _canvas + Math.max(half, pad + ly)) / cs)
+        var out = [], under = [], seen = {}, missing = 0
         for (var tx = xa; tx <= xb; tx++) {
             for (var ty = ya; ty <= yb; ty++) {
                 if (ty < 0 || ty >= n) continue          // no wrap in Y
                 var wx = ((tx % n) + n) % n               // wrap X around the globe
-                out.push({ sx: tx * ts - ox, sy: ty * ts - oy, z: z, x: wx, y: ty,
-                           url: tileSrc(z, wx, ty) })
+                var local = store ? store.lookup(dz, wx, ty) : ""
+                out.push({ key: dz + "/" + tx + "/" + ty, tx: tx, ty: ty, size: cs,
+                           tz: dz, txw: wx, url: (local && !net) ? local : tileSrc(dz, wx, ty) })
+                if (local) {
+                    if (net) under.push({ key: dz + "/" + tx + "/" + ty, tx: tx, ty: ty, size: cs, tz: dz,
+                                           txw: wx, far: false, dim: dim, url: local })
+                    continue
+                }
+                missing++
+                if (!store) continue
+                var az = store.ancestor(dz, wx, ty)
+                if (az < 0) continue
+                var f = Math.pow(2, dz - az), an = Math.pow(2, az)
+                var atx = Math.floor(tx / f), aty = Math.floor(ty / f)
+                var key = az + "/" + atx + "/" + aty
+                if (seen[key]) continue
+                seen[key] = true
+                under.push({ key: key, tx: atx, ty: aty, size: f * cs, tz: az,
+                             txw: ((atx % an) + an) % an, far: false, dim: dim,
+                             url: store.lookup(az, ((atx % an) + an) % an, aty) })
             }
         }
-        return out
+        // Farthest from the centre first (see _applyGrid for why).
+        var mx = (ox + _canvas / 2) / cs - 0.5, my = (oy + _canvas / 2) / cs - 0.5
+        out.sort(function(a, b) {
+            return (b.tx - mx) * (b.tx - mx) + (b.ty - my) * (b.ty - my)
+                 - (a.tx - mx) * (a.tx - mx) - (a.ty - my) * (a.ty - my)
+        })
+        // The backdrop: the level two steps coarser, over the canvas and half
+        // a canvas around it. It is a handful of tiles that stay valid for a
+        // long stretch of road, so they are there before the car is: a grid
+        // tile still on its way shows blurred instead of blank, and a zoom
+        // step out lands on a map that is already drawn.
+        // Tilted, it is also the far distance: everything the view shows
+        // beyond the grid, where the perspective makes it small anyway.
+        if ((missing > 0 || _reach > 0) && dz >= 2) {
+            var bz = dz - 2, bn = Math.pow(2, bz), bs = cs * 4
+            var bp = Math.max(_canvas / 2, _reach - _canvas / 2 + tileSize)
+            var bxa = Math.floor((ox - bp) / bs), bxb = Math.floor((ox + _canvas + bp) / bs)
+            var bya = Math.floor((oy - bp) / bs), byb = Math.floor((oy + _canvas + bp) / bs)
+            for (var bx = bxa; bx <= bxb; bx++) {
+                for (var by = bya; by <= byb; by++) {
+                    if (by < 0 || by >= bn) continue
+                    var bkey = bz + "/" + bx + "/" + by
+                    if (seen[bkey]) continue
+                    var bw = ((bx % bn) + bn) % bn
+                    var stored = store ? store.lookup(bz, bw, by) : ""
+                    under.push({ key: bkey, tx: bx, ty: by, size: bs, tz: bz, txw: bw, far: false,
+                                 dim: stored ? dim : 0, url: stored || tileSrc(bz, bw, by) })
+                }
+            }
+        }
+        for (var u = 0; u < under.length; u++) {
+            var r = under[u]
+            r.far = r.tx * r.size >= ox + _canvas || (r.tx + 1) * r.size <= ox
+                 || r.ty * r.size >= oy + _canvas || (r.ty + 1) * r.size <= oy
+        }
+        return { zoom: z, style: style, tiles: out, under: under }
     }
-    readonly property var _tiles: buildTiles(_rLat, _rLon, zoom, tileSize * 2)
+    readonly property var _grid: buildTiles(_rLat, _rLon, zoom, tileSize * 2, _storeRev)
+    // A re-anchor changes the anchor's latitude and then its longitude, and
+    // the grid in between is one nobody wants: only the last one is applied.
+    // A zoom step or a change of style is applied at once, while the old
+    // tiles still fit.
+    on_GridChanged: {
+        if (_grid.zoom !== _modelZoom || _grid.style !== _modelStyle) { gridTimer.stop(); _applyGrid(_grid) }
+        else gridTimer.restart()
+    }
+    Timer { id: gridTimer; interval: 0; onTriggered: tm._applyGrid(tm._grid) }
+
+    // The tiles on screen. The grid above is recomputed whenever the car has
+    // moved a tile, but the models only gain the tiles that are new and lose
+    // those that left: a tile that stays keeps its Image, so the map doesn't
+    // reload (and blink) on every re-anchor. Each Image places itself from its
+    // cell and the current origin.
+    ListModel { id: tileModel }
+    ListModel { id: underModel }
+    // The previous zoom level, kept under the new one until that has loaded,
+    // so a zoom step (by hand, or with speed while navigating) doesn't blank
+    // the map either; likewise the day tiles when the night style comes on,
+    // and the other way round. {tx, ty, size: the cell at zoom gz; tz; dim; url}.
+    ListModel { id: ghostModel }
+    property int _modelZoom: -1
+    property int _modelStyle: 0
+    readonly property int _tileCount: tileModel.count
+    // Dropped once the new level is complete (or after 90 s on a dead network).
+    property double _ghostSince: 0
+    Timer {
+        id: ghostTimer
+        interval: 1500; repeat: true
+        onTriggered: {
+            var done = Date.now() - tm._ghostSince > 90000
+            if (!done) {
+                done = true
+                for (var i = 0; i < tileRepeater.count && done; i++) {
+                    var it = tileRepeater.itemAt(i)
+                    done = !it || it.status !== Image.Loading
+                }
+            }
+            if (done) { ghostModel.clear(); stop() }
+        }
+    }
+
+    // Drops the rows that left, and returns those still to be added.
+    function _syncModel(model, rows) {
+        var want = {}, i, add = []
+        for (i = 0; i < rows.length; i++) { rows[i].kept = false; want[rows[i].key] = rows[i] }
+        for (i = model.count - 1; i >= 0; i--) {
+            var cur = model.get(i), w = want[cur.key]
+            if (!w) { model.remove(i); continue }
+            if (cur.url !== w.url) model.setProperty(i, "url", w.url)
+            w.kept = true
+        }
+        for (i = 0; i < rows.length; i++)
+            if (!rows[i].kept) add.push(rows[i])
+        return add
+    }
+    function _applyGrid(g) {
+        if ((g.zoom !== _modelZoom || g.style !== _modelStyle) && tileModel.count > 0) {
+            // Day tiles left under the night style are dimmed like the night
+            // tint did; nothing else is.
+            var toNight = (g.style & 1) === 1 && (_modelStyle & 1) === 0, same = g.style === _modelStyle
+            // Created while the old Images still hold the pictures, so the
+            // copies show at once.
+            if (ghostModel.count > 400) ghostModel.clear()
+            var from = [underModel, tileModel]
+            for (var m = 0; m < 2; m++) {
+                for (var i = 0; i < from[m].count; i++) {
+                    var r = from[m].get(i)
+                    ghostModel.append({ tx: r.tx, ty: r.ty, size: r.size, tz: r.tz, gz: _modelZoom,
+                                        dim: toNight ? 0.32 : (same && r.dim ? r.dim : 0), url: r.url })
+                }
+            }
+            _ghostSince = Date.now()
+            ghostTimer.restart()
+            tileModel.clear()
+            underModel.clear()
+        }
+        _modelZoom = g.zoom
+        _modelStyle = g.style
+        // The image loader fetches the newest request first (Qt's pixmap
+        // reader takes jobs from the end of its queue), so what matters most
+        // is created last: the backdrop outside the canvas, then the grid
+        // from its edge inwards, then the backdrop under the canvas.
+        // A backdrop tile under the canvas that is still on its way was
+        // asked for when it was outside, re-anchors ago, and waits behind
+        // everything asked since (a coverage gap does that): it is asked for
+        // again. Its Image has to be gone first, or the new one would only
+        // join the old request where it stands, hence the timer.
+        var i, near = {}, again = false
+        for (i = 0; i < g.under.length; i++) near[g.under[i].key] = !g.under[i].far
+        for (i = underModel.count - 1; i >= 0; i--) {
+            var it = underRepeater.itemAt(i)
+            if (it && it.status === Image.Loading && near[underModel.get(i).key]) {
+                underModel.remove(i)
+                again = true
+            }
+        }
+        var under = _syncModel(underModel, g.under), tiles = _syncModel(tileModel, g.tiles)
+        for (i = 0; i < under.length; i++) if (under[i].far) underModel.append(under[i])
+        for (i = 0; i < tiles.length; i++) tileModel.append(tiles[i])
+        if (again) { underTimer.restart(); return }
+        for (i = 0; i < under.length; i++) if (!under[i].far) underModel.append(under[i])
+    }
+    Timer {
+        id: underTimer
+        interval: 30
+        onTriggered: {
+            var under = tm._syncModel(underModel, tm._grid.under), i
+            for (i = 0; i < under.length; i++) if (under[i].far) underModel.append(under[i])
+            for (i = 0; i < under.length; i++) if (!under[i].far) underModel.append(under[i])
+        }
+    }
+
+    // Loading ahead. The grid's margin reaches a few hundred metres; where
+    // the provider allows more (lookAhead), the tiles the car is about to
+    // need are loaded before the grid gets there: along the route when one
+    // is set, else straight on for a third of the time. They load into
+    // Images that are never drawn, so when the grid asks for the same tile
+    // it is already in memory (and in the disk cache).
+    ListModel { id: aheadModel }          // {key, url}
+    property int _routeAt: 0              // the route point nearest the car
+    property int _aheadZoom: -1           // the zoom about to be switched to, or -1
+    readonly property int _aheadMax: _hiRes ? 40 : 120    // tiles held ahead (30-40 MB)
+    readonly property int _aheadCount: aheadModel.count
+
+    function _advanceRoute(lon, lat) {
+        var c = _routeCoords, k = Math.cos(lat * Math.PI / 180)
+        function nearest(from, to) {
+            var best = -1, at = from
+            for (var i = from; i < to; i++) {
+                var dx = (c[i][0] - lon) * k, dy = c[i][1] - lat, d = dx * dx + dy * dy
+                if (best < 0 || d < best) { best = d; at = i }
+            }
+            return { at: at, d: best }
+        }
+        var n = nearest(Math.max(0, _routeAt - 5), Math.min(c.length, _routeAt + 80))
+        if (n.d > 0.00002) n = nearest(0, c.length)      // ~500 m off: look everywhere
+        _routeAt = n.at
+    }
+
+    // The tiles to hold ahead, most urgent first: [{key, url}].
+    function _aheadWanted() {
+        if (lookAhead <= 0 || !follow || width <= 0 || height <= 0) return []
+        var z = _aheadZoom >= 0 ? _aheadZoom : zoom
+        var dz = levelFor(z), n = Math.pow(2, dz)
+        var here = hereCoord(), lat = here.latitude, lon = here.longitude
+        var tileM = 40075016.7 * Math.cos(lat * Math.PI / 180) / n
+        var mps = Math.max(0, speedKmh) / 3.6
+        var path = [[lon2tx(lon, dz), lat2ty(lat, dz)]], reach, radius
+        var view = Math.ceil(_canvas / 2 / (tileSize * Math.pow(2, z - dz)))
+        if (navigating && _routeCoords.length > 1) {
+            _advanceRoute(lon, lat)
+            reach = Math.max(600, Math.min(6000, mps * lookAhead)) / tileM
+            radius = view
+            // As much of the route as the backdrop's double reach needs.
+            for (var i = _routeAt + 1, run = 0; i < _routeCoords.length && run < reach * 2; i++) {
+                var pt = [lon2tx(_routeCoords[i][0], dz), lat2ty(_routeCoords[i][1], dz)]
+                var last = path[path.length - 1]
+                run += Math.sqrt((pt[0] - last[0]) * (pt[0] - last[0]) + (pt[1] - last[1]) * (pt[1] - last[1]))
+                path.push(pt)
+            }
+        } else if (speedKmh >= 30) {
+            var h = _dispHeading * Math.PI / 180
+            reach = Math.min(3000, mps * lookAhead / 3) / tileM
+            path.push([path[0][0] + Math.sin(h) * reach, path[0][1] - Math.cos(h) * reach])
+            radius = Math.ceil(view / 2)
+        } else {
+            return []
+        }
+
+        // Walk the path in half-tile steps, collecting the tiles within the
+        // view's radius: at level dz, and for twice the distance at the
+        // backdrop's level.
+        var have = {}, m
+        for (m = 0; m < tileModel.count; m++) have[tileModel.get(m).key] = true
+        for (m = 0; m < underModel.count; m++) have[underModel.get(m).key] = true
+        function collect(lz, scale, r, limit, cap) {
+            var seen = {}, rows = [], ln = Math.pow(2, lz), gone = 0, sample = 0
+            function around(fx, fy) {
+                var cx = Math.floor(fx / scale), cy = Math.floor(fy / scale)
+                for (var dx = -r; dx <= r; dx++) for (var dy = -r; dy <= r; dy++) {
+                    if (dx * dx + dy * dy > r * r + r) continue
+                    var tx = cx + dx, ty = cy + dy, key = lz + "/" + tx + "/" + ty
+                    if (seen[key] || ty < 0 || ty >= ln) continue
+                    seen[key] = true
+                    if (!have[key]) rows.push({ key: key, tx: ((tx % ln) + ln) % ln, ty: ty,
+                                                rank: sample * 4096 + dx * dx + dy * dy })
+                }
+                sample++
+            }
+            for (var p = 1; p < path.length && gone < limit; p++) {
+                var ax = path[p - 1][0], ay = path[p - 1][1], bx = path[p][0], by = path[p][1]
+                var len = Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+                var steps = Math.max(1, Math.ceil(len / (0.5 * scale)))
+                for (var s = (p === 1 ? 0 : 1); s <= steps && gone + len * s / steps <= limit; s++)
+                    around(ax + (bx - ax) * s / steps, ay + (by - ay) * s / steps)
+                gone += len
+            }
+            rows.sort(function(a, b) { return a.rank - b.rank })
+            var out = []
+            for (var q = 0; q < rows.length && out.length < cap; q++) {
+                // On the phone already (day tiles in normal resolution: no
+                // use to the night style or to double resolution).
+                if (store && !_nightTiles && !_hiRes && store.lookup(lz, rows[q].tx, rows[q].ty)) continue
+                out.push({ key: rows[q].key, url: tileSrc(lz, rows[q].tx, rows[q].ty) })
+            }
+            return out
+        }
+        var want = dz >= 2 ? collect(dz - 2, 4, Math.ceil(radius / 4) + 1, reach * 2, 30) : []
+        return want.concat(collect(dz, 1, radius, reach, _aheadMax - want.length))
+    }
+
+    // Keeps aheadModel to what is wanted, a few requests at a time and only
+    // while the grid itself has (almost) nothing left to load: the tiles on
+    // screen come first.
+    function _pumpAhead() {
+        var want = _aheadWanted(), index = {}, i, loading = 0
+        for (i = 0; i < want.length; i++) index[want[i].key] = true
+        for (i = aheadModel.count - 1; i >= 0; i--) {
+            if (!index[aheadModel.get(i).key]) { aheadModel.remove(i); continue }
+            index[aheadModel.get(i).key] = false          // held already
+        }
+        if (want.length === 0) return
+        for (i = 0; i < aheadRepeater.count; i++) {
+            var a = aheadRepeater.itemAt(i)
+            if (a && a.status === Image.Loading) loading++
+        }
+        var busy = 0
+        for (i = 0; i < tileRepeater.count && busy <= 4; i++) {
+            var t = tileRepeater.itemAt(i)
+            if (t && t.status === Image.Loading) busy++
+        }
+        if (busy > 4) return
+        // The newest request is fetched first, so the most urgent goes in last.
+        var add = []
+        for (i = 0; i < want.length && add.length < 6 - loading; i++)
+            if (index[want[i].key]) add.push(want[i])
+        for (i = add.length - 1; i >= 0; i--) aheadModel.append(add[i])
+    }
+    Timer {
+        interval: 700; repeat: true
+        running: tm.lookAhead > 0 || aheadModel.count > 0
+        onTriggered: tm._pumpAhead()
+    }
+    Repeater {
+        id: aheadRepeater
+        model: aheadModel
+        delegate: Image { visible: false; asynchronous: true; cache: true; source: model.url }
+    }
 
     Rectangle { anchors.fill: parent; color: tm.night ? "#0b0f14" : "#aadaff" } // sea/void backdrop
 
@@ -899,6 +1740,13 @@ Item {
         transformOrigin: Item.Center
         rotation: tm.headingUp ? -tm._dispHeading : 0
         Behavior on rotation { RotationAnimation { duration: 220; direction: RotationAnimation.Shortest } }
+        // 3D: laid back about the screen's horizontal through the car (after
+        // the heading rotation above), with QtQuick's perspective.
+        transform: Rotation {
+            origin.x: tm._canvas / 2; origin.y: tm._canvas / 2
+            axis { x: 1; y: 0; z: 0 }
+            angle: tm._tiltDeg
+        }
 
     // Tiles + route + pins are built against the snapped anchor and translated by
     // the sub-anchor offset so the map glides between 1 Hz GPS fixes.
@@ -907,34 +1755,70 @@ Item {
         width: tm._canvas; height: tm._canvas
         x: tm._panX; y: tm._panY
 
+    // The previous zoom level, scaled to the current one (see ghostModel).
     Repeater {
-        model: tm._tiles
+        model: ghostModel
         delegate: Image {
-            x: modelData.sx; y: modelData.sy
-            width: tm.tileSize; height: tm.tileSize
+            z: model.tz - 50      // finer above coarser, all below the grid
+            readonly property real k: Math.pow(2, tm.zoom - model.gz)
+            x: model.tx * model.size * k - tm._originX; y: model.ty * model.size * k - tm._originY
+            width: model.size * k; height: model.size * k
             asynchronous: true
             cache: true
-            source: modelData.url
-            // Appear instantly once ready (no fade): on each re-anchor the
-            // delegates are rebuilt, and a fade would flash the whole map.
+            smooth: true
+            source: model.url
+            opacity: status === Image.Ready ? 1 : 0
+            Rectangle { anchors.fill: parent; color: "black"; opacity: model.dim; visible: model.dim > 0 }
+        }
+    }
+
+    // Beneath the grid: the backdrop, and coarser stored tiles for the cells
+    // that have none of their own. It is what shows until a network tile
+    // arrives, and when the phone is offline outside the detail it has.
+    Repeater {
+        id: underRepeater
+        model: underModel
+        delegate: Image {
+            z: model.tz - 100     // finer above coarser, all below the ghosts
+            Rectangle { anchors.fill: parent; color: "black"; opacity: model.dim; visible: model.dim > 0 }
+            x: model.tx * model.size - tm._originX; y: model.ty * model.size - tm._originY
+            width: model.size; height: model.size
+            asynchronous: true
+            cache: true
+            smooth: true
+            source: model.url
+            opacity: status === Image.Ready ? 1 : 0
+        }
+    }
+
+    Repeater {
+        id: tileRepeater
+        model: tileModel
+        delegate: Image {
+            x: model.tx * model.size - tm._originX; y: model.ty * model.size - tm._originY
+            width: model.size; height: model.size
+            asynchronous: true
+            cache: true
+            source: model.url
+            // Appears at once when ready (no fade).
             opacity: status === Image.Ready ? 1 : 0
             onStatusChanged: {
                 if (status === Image.Error && !tm._tileErrLogged) {
                     tm._tileErrLogged = true
-                    tm.mlog("TileMap tile ERROR: " + source)
-                } else if (status === Image.Ready && !tm._tileErrLogged && modelData.sx === 0) {
-                    // log once that tiles are arriving
+                    tm.mlog("TileMap tile ERROR: " + ("" + source).split("?")[0])   // no API key in the log
+                } else if (status === Image.Ready && !tm._tilesOkLogged) {
+                    tm._tilesOkLogged = true
                     tm.mlog("TileMap tiles loading OK")
                 }
             }
         }
     }
 
-    // Night tint over the (light) OSM tiles.
+    // Night tint over light tiles: for a provider with no night style.
     Rectangle {
         anchors.fill: parent
         color: "black"
-        opacity: tm.night ? 0.32 : 0.0
+        opacity: tm.night && !tm._nightTiles ? 0.32 : 0.0
         Behavior on opacity { NumberAnimation { duration: 250 } }
     }
 
@@ -943,17 +1827,57 @@ Item {
     // as the base layer, so it covers exactly the on-screen area that follows the
     // car. Only requested when a TomTom key is set and the overlay is enabled.
     Repeater {
-        model: (tm.trafficOn && tm.trafficKey) ? tm._tiles : []
+        model: (tm.trafficOn && tm.trafficKey) ? tileModel : null
         delegate: Image {
-            x: modelData.sx; y: modelData.sy
-            width: tm.tileSize; height: tm.tileSize
+            x: model.tx * model.size - tm._originX; y: model.ty * model.size - tm._originY
+            width: model.size; height: model.size
             asynchronous: true; cache: true
-            source: tm.trafficUrl(modelData.z, modelData.x, modelData.y)
+            source: tm.trafficUrl(model.tz, model.txw, model.ty, model.size >= 2 * tm.tileSize)
             opacity: status === Image.Ready ? 1 : 0
             onStatusChanged: if (status === Image.Error && !tm._trafficErrLogged) {
                 tm._trafficErrLogged = true
-                tm.mlog("traffic tile ERROR (check the TomTom key): " + source)
+                tm.mlog("traffic tile ERROR (check the TomTom key): " + ("" + source).split("?")[0])
             }
+        }
+    }
+
+    // 3D: the route beyond the canvas, out to the view's reach, drawn at a
+    // third of the size and enlarged (the perspective shrinks that distance
+    // by more), with the canvas area left to the full-size line below.
+    Canvas {
+        id: routeFar
+        readonly property real f: 3
+        readonly property real side: Math.ceil(2 * tm._reach / f)
+        visible: tm._reach > tm._canvas / 2 && tm.navigating && tm._routeCoords.length > 1
+        width: side; height: side
+        x: tm._canvas / 2 - tm._reach; y: tm._canvas / 2 - tm._reach
+        transformOrigin: Item.TopLeft
+        scale: f
+        property real k: tm._originX + tm._originY + tm._routeCoords.length + tm._routeRev + side
+        onKChanged: if (visible) requestPaint()
+        onVisibleChanged: if (visible) requestPaint()
+        onPaint: {
+            var ctx = getContext("2d"); ctx.reset()
+            if (!visible) return
+            var c = tm._routeCoords, jams = tm._jams, off = tm._reach - tm._canvas / 2
+            function px(i) { return (tm.screenX(c[i][0]) + off) / f }
+            function py(i) { return (tm.screenY(c[i][1]) + off) / f }
+            function trace(a, b) {
+                ctx.beginPath()
+                for (var i = a; i <= b; i++) { if (i === a) ctx.moveTo(px(i), py(i)); else ctx.lineTo(px(i), py(i)) }
+                ctx.stroke()
+            }
+            ctx.lineJoin = "round"; ctx.lineCap = "round"
+            ctx.strokeStyle = tm.night ? "#0b3b4a" : "white"
+            ctx.lineWidth = Math.max(9, tm._u * 0.028) / f; trace(0, c.length - 1)
+            ctx.strokeStyle = "#1fb4e0"; ctx.lineWidth = Math.max(6, tm._u * 0.019) / f; trace(0, c.length - 1)
+            for (var j = 0; j < jams.length; j++) {
+                var a = Math.max(0, jams[j].a), b = Math.min(c.length - 1, jams[j].b)
+                if (b <= a) continue
+                ctx.strokeStyle = jams[j].mag === 3 ? "#e5392f" : (jams[j].mag === 1 ? "#f5b324" : "#f07f24")
+                trace(a, b)
+            }
+            ctx.clearRect(off / f, off / f, tm._canvas / f, tm._canvas / f)
         }
     }
 
@@ -964,7 +1888,7 @@ Item {
         id: routeCanvas
         anchors.fill: parent
         visible: tm.navigating && tm._routeCoords.length > 1
-        property real k: tm._originX + tm._originY + tm._routeCoords.length
+        property real k: tm._originX + tm._originY + tm._routeCoords.length + tm._routeRev
         onKChanged: requestPaint()
         onVisibleChanged: requestPaint()
         function _trace(ctx) {
@@ -982,12 +1906,26 @@ Item {
             ctx.strokeStyle = tm.night ? "#0b3b4a" : "white"
             ctx.lineWidth = Math.max(9, tm._u * 0.028); _trace(ctx); ctx.stroke()
             ctx.strokeStyle = "#1fb4e0"; ctx.lineWidth = Math.max(6, tm._u * 0.019); _trace(ctx); ctx.stroke()
+            // The slow stretches, in the traffic colours: the line would
+            // otherwise hide the traffic layer's own.
+            var c = tm._routeCoords, jams = tm._jams
+            for (var j = 0; j < jams.length; j++) {
+                var a = Math.max(0, jams[j].a), b = Math.min(c.length - 1, jams[j].b)
+                if (b <= a) continue
+                ctx.strokeStyle = jams[j].mag === 3 ? "#e5392f" : (jams[j].mag === 1 ? "#f5b324" : "#f07f24")
+                ctx.beginPath()
+                for (var i = a; i <= b; i++) {
+                    var x = tm.screenX(c[i][0]), y = tm.screenY(c[i][1])
+                    if (i === a) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+                }
+                ctx.stroke()
+            }
         }
     }
 
-    // Destination pin.
+    // Destination pin (flat map; tilted, the upright one below stands in).
     Rectangle {
-        visible: tm.navigating && tm._destCoord !== null
+        visible: tm.navigating && tm._destCoord !== null && tm._tiltDeg <= 0
         width: Math.max(18, tm._u * 0.045); height: width; radius: width / 2
         x: (tm._destCoord ? tm.screenX(tm._destCoord.longitude) : 0) - width / 2
         y: (tm._destCoord ? tm.screenY(tm._destCoord.latitude) : 0) - height
@@ -1044,7 +1982,44 @@ Item {
     }
     } // mapContent (rotates with the map)
 
-    // "© OpenStreetMap" attribution (required by the tile usage policy).
+    // 3D: haze over the far distance, where the map ends.
+    Rectangle {
+        width: parent.width; height: Math.round(parent.height * 0.24)
+        visible: tm._tiltDeg > 0
+        opacity: tm._tiltMax > 0 ? Math.min(1, tm._tiltDeg / tm._tiltMax) : 0
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: tm.night ? "#f00b0f14" : "#f0dfe8f0" }
+            GradientStop { position: 0.45; color: tm.night ? "#900b0f14" : "#90dfe8f0" }
+            GradientStop { position: 1.0; color: tm.night ? "#000b0f14" : "#00dfe8f0" }
+        }
+    }
+
+    // 3D: the destination pin, upright on screen where its place on the
+    // tilted map shows.
+    Rectangle {
+        id: tiltPin
+        readonly property var at: {
+            // everything that moves the map on screen
+            var moved = mapContent.rotation + tm._tiltDeg + tileLayer.x + tileLayer.y + tm._originX
+                      + tm._originY + mapContent.x + mapContent.y + tm.zoom
+            if (!tm.navigating || !tm._destCoord || tm._tiltDeg <= 0) return null
+            var gx = tm.screenX(tm._destCoord.longitude), gy = tm.screenY(tm._destCoord.latitude)
+            // How far behind the car it is on screen: near the eye, or
+            // behind it, the perspective has no place for it.
+            var r = mapContent.rotation * Math.PI / 180, c = tm._canvas / 2
+            var dx = gx + tileLayer.x - c, dy = gy + tileLayer.y - c
+            var behind = dx * Math.sin(r) + dy * Math.cos(r)
+            if (behind * Math.sin(tm._tiltDeg * Math.PI / 180) > tm._eye * 0.7) return null
+            return tileLayer.mapToItem(tm, gx, gy)
+        }
+        visible: at !== null
+        width: Math.max(18, tm._u * 0.045); height: width; radius: width / 2
+        x: (at ? at.x : 0) - width / 2
+        y: (at ? at.y : 0) - height
+        color: "#ff3b30"; border.color: "white"; border.width: Math.max(2, width * 0.14)
+    }
+
+    // The tile provider's credit line (required by every tile usage policy).
     // CarMain moves it clear of its cards.
     property real creditRightMargin: cornerRadius
     property real creditVMargin: 0
@@ -1058,7 +2033,7 @@ Item {
         color: tm.night ? "#99000000" : "#99ffffff"
         Text {
             id: credit; anchors.centerIn: parent
-            text: "© OpenStreetMap"
+            text: tm.attribution
             color: tm.night ? "#cfe0f0" : "#334"
             font.pixelSize: Math.max(10, tm.height * 0.022)
         }

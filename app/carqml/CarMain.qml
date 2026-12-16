@@ -704,13 +704,15 @@ Rectangle {
         // edge, and (heading-up) lower down, so more of the road ahead shows.
         // Fixed fractions, not the cards' edges: those change with the text.
         readonly property real carFx: !root.navigating ? 0.5 : (root.rhd ? 0.32 : 0.68)
-        readonly property real carFy: root.navigating && root.navMap && root.navMap.headingUp ? 0.64 : 0.5
+        // In 3D it sits near the bottom: the view is the road ahead.
+        readonly property real carFy: root.navMap && root.navMap._tilted ? 0.78
+                                    : (root.navigating && root.navMap && root.navMap.headingUp ? 0.64 : 0.5)
         Binding { target: realMap.item; property: "focusX"; when: realMap.status === Loader.Ready
                   value: Math.round(root.freeX + root.freeW * mapPane.carFx - root.width / 2) }
         Binding { target: realMap.item; property: "focusY"; when: realMap.status === Loader.Ready
                   value: Math.round(root.freeY + root.freeH * mapPane.carFy - root.height / 2) }
         Binding { target: realMap.item; property: "night"; value: root.night; when: realMap.status === Loader.Ready }
-        // "© OpenStreetMap" in the free area's bottom corner, under the speed badge.
+        // The map credit in the free area's bottom corner, under the speed badge.
         Binding { target: realMap.item; property: "creditRightMargin"; when: realMap.status === Loader.Ready
                   value: Math.round(root.width - root.freeX - root.freeW + root.pad) }
         Binding { target: realMap.item; property: "creditVMargin"; when: realMap.status === Loader.Ready
@@ -797,17 +799,28 @@ Rectangle {
                                        carScreen.trafficEnabled = !carScreen.trafficEnabled
                     }
                 }
-                // compass: switches the map between north-up and heading-up
-                // (rotates with the car); the needle points to north on screen.
+                // compass: steps the map through north-up, heading-up (rotates
+                // with the car) and 3D (heading-up, laid back); the needle
+                // points to north on screen.
                 Rectangle {
                     id: compassBtn
                     visible: root.navMap !== null
                     property real mapRot: (root.navMap && root.navMap.headingUp) ? -root.navMap._dispHeading : 0
                     width: mapUi.btn; height: width; radius: width / 2
                     color: root.chromeBtn
+                    readonly property bool tilted: root.navMap !== null && root.navMap._tilted
+                    Text {
+                        visible: compassBtn.tilted
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: parent.height * 0.6
+                        color: root.chromeFg; font.bold: true; font.pixelSize: Math.round(parent.height * 0.24)
+                        text: "3D"
+                    }
                     Canvas {
                         id: compassFace
                         anchors.centerIn: parent
+                        anchors.verticalCenterOffset: compassBtn.tilted ? -parent.height * 0.14 : 0
+                        scale: compassBtn.tilted ? 0.72 : 1
                         width: parent.width * 0.62; height: width
                         renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
                         rotation: compassBtn.mapRot
@@ -823,8 +836,11 @@ Rectangle {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: if (typeof carScreen !== "undefined" && carScreen)
-                                       carScreen.mapHeadingUp = !carScreen.mapHeadingUp
+                        onClicked: if (typeof carScreen !== "undefined" && carScreen) {
+                            if (!carScreen.mapHeadingUp) carScreen.mapHeadingUp = true
+                            else if (carScreen.mapTilt === false) carScreen.mapTilt = true
+                            else { carScreen.mapTilt = false; carScreen.mapHeadingUp = false }
+                        }
                     }
                 }
                 Loader {
@@ -980,6 +996,9 @@ Rectangle {
                 // "Turn right onto Main Street" -> "Main Street"; the arrow says the rest.
                 readonly property string instr: root.navMap ? (root.navMap.nextInstruction || root.navMap.summary) : ""
                 readonly property string street: {
+                    // a motorway exit names itself: "Exit 8 · Airport"
+                    if (root.navMap && root.navMap.nextRoad && root.navMap.nextInstruction)
+                        return root.navMap.nextRoad
                     var m = /\b(?:onto|on|into|toward|towards)\s+(.+)$/.exec(instr)
                     return m ? m[1] : instr
                 }
@@ -1078,17 +1097,32 @@ Rectangle {
                 height: tripInfo.height + tripBtns.height + mapUi.navPad * 2.1
                 radius: mapUi.navRad
                 color: root.chrome
+                // Traffic delay on the rest of the route (TomTom routing): the
+                // time left turns amber from 3 minutes of it, red from 10.
+                readonly property int delayMin: root.navMap && root.navMap.trafficDelayS
+                                                ? Math.round(root.navMap.trafficDelayS / 60) : 0
+                readonly property color timeColor: delayMin >= 10 ? "#ff6b5e" : (delayMin >= 3 ? "#ffb340" : root.etaGreen)
                 Column {
                     id: tripInfo
                     x: mapUi.navPad * 1.2; y: mapUi.navPad * 0.8
                     spacing: 0
-                    Text {
-                        color: root.etaGreen; font.pixelSize: Math.round(mapUi.navU * 0.05); font.bold: true
-                        // remaining travel time, from the live summary ("12 km · 18 min")
-                        text: {
-                            if (!root.navMap || !root.navMap.summary) return "--"
-                            var p = root.navMap.summary.split("·")
-                            return p.length > 1 ? p[1].trim() : root.navMap.summary
+                    Row {
+                        spacing: mapUi.navPad * 0.6
+                        Text {
+                            id: tripTime
+                            color: tripCard.timeColor; font.pixelSize: Math.round(mapUi.navU * 0.05); font.bold: true
+                            // remaining travel time, from the live summary ("12 km · 18 min")
+                            text: {
+                                if (!root.navMap || !root.navMap.summary) return "--"
+                                var p = root.navMap.summary.split("·")
+                                return p.length > 1 ? p[1].trim() : root.navMap.summary
+                            }
+                        }
+                        Text {
+                            visible: tripCard.delayMin >= 1
+                            anchors.baseline: tripTime.baseline
+                            color: tripCard.timeColor; font.pixelSize: Math.round(mapUi.navU * 0.03)
+                            text: tripCard.delayMin + " min delay"
                         }
                     }
                     Row {
@@ -1206,6 +1240,49 @@ Rectangle {
                     }
                 }
                 MouseArea { id: lowBattArea; anchors.fill: parent; onClicked: root.openChargers() }
+            }
+
+            // A faster route turned up (TomTom routing): a tap takes it, the
+            // cross turns it down. It goes away by itself before its turn-off.
+            Rectangle {
+                id: fasterCard
+                readonly property var offer: root.navMap ? root.navMap.fasterRoute : null
+                visible: root.navigating && !!offer
+                x: tripCard.x
+                y: (lowBattCard.visible ? lowBattCard.y : (stopCard.visible ? stopCard.y : tripCard.y))
+                   - height - root.pad * 0.5
+                height: Math.round(Math.max(root.touch, mapUi.navU * 0.064))
+                width: Math.min(fasterRow.width + height * 1.45, mapUi.cardMaxW)
+                radius: height / 2
+                color: fasterArea.pressed ? "#1457b8" : "#1a6fe0"
+                MouseArea { id: fasterArea; anchors.fill: parent; onClicked: root.navMap.takeFasterRoute() }
+                Row {
+                    id: fasterRow
+                    x: fasterCard.height * 0.4
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: fasterCard.height * 0.15
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "white"; font.bold: true; font.pixelSize: fasterCard.height * 0.36
+                        text: "Faster route"
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: "#dbe8ff"; font.pixelSize: fasterCard.height * 0.32
+                        text: "·  saves " + (fasterCard.offer ? Math.max(1, Math.round(fasterCard.offer.saveS / 60)) : 0) + " min"
+                    }
+                }
+                Item {
+                    anchors.right: parent.right
+                    width: parent.height; height: parent.height
+                    Loader {
+                        anchors.centerIn: parent
+                        width: parent.height * 0.4; height: width
+                        sourceComponent: iconPainter
+                        onLoaded: { item.name = "close"; item.col = "white" }
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: root.navMap.dismissFasterRoute() }
+                }
             }
 
             // Heading to a charging stop: say where the trip continues afterwards.

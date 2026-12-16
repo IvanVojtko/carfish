@@ -273,11 +273,11 @@ void CarScreen::setTrafficEnabled(bool on)
     emit trafficEnabledChanged();
 }
 
-void CarScreen::setTileUrl(const QString &url)
+void CarScreen::setTileSource(const TileSource &source)
 {
-    if (m_tileUrl == url)
+    if (m_tiles == source)
         return;
-    m_tileUrl = url;
+    m_tiles = source;
     emit tileUrlChanged();
 }
 
@@ -351,6 +351,14 @@ void CarScreen::setMapHeadingUp(bool on)
         return;
     m_mapHeadingUp = on;
     emit mapHeadingUpChanged();
+}
+
+void CarScreen::setMapTilt(bool on)
+{
+    if (m_mapTilt == on)
+        return;
+    m_mapTilt = on;
+    emit mapTiltChanged();
 }
 
 void CarScreen::setLastFix(const QPointF &fix)

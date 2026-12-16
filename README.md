@@ -69,16 +69,44 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
 
 ### Navigation (OpenStreetMap, integrated — no external nav app)
 - Slippy map from OSM tiles with live GPS (QtPositioning / geoclue). Tiles are
-  cached on the phone (up to 300 MB), so the map appears at once and survives
-  patchy coverage.
+  cached on the phone (up to 1 GB), so the map appears at once and survives
+  patchy coverage. A coarser backdrop and the previous zoom level stay under
+  the tiles that are still loading, so the map doesn't blank on the move.
+  At night the map switches to the provider's night style where there is
+  one, and is dimmed otherwise. Where the provider has double-resolution
+  tiles the map uses them to draw text and roads twice the size.
+  The compass button steps through north-up, heading-up and a 3D view: the
+  map laid back and seen from behind the car.
+  Tiles are loaded with a margin that leans ahead of the car, and with a
+  provider whose terms allow it, along the next minute and a half of the
+  route.
 - **Destination search** via Nominatim (saved Home/Work and recent places first)
-  and **routing** via OSRM, drawn as a route line with a turn card; rerouting
-  when you leave the route.
-- **Your own servers** — any tile server with `{z}/{x}/{y}` URLs (API key in the
-  URL) and any OSRM-compatible routing server, set on the phone's main screen.
-  Defaults: OpenStreetMap tiles and the public OSRM demo server; FOSSGIS routing
-  (routing.openstreetmap.de) is one tap away.
-- **Live traffic** colouring from TomTom, with your own free API key.
+  and **routing** via OSRM, or via TomTom with live traffic (see below), drawn
+  as a route line with a turn card; rerouting when you leave the route.
+- **A choice of maps** — OpenStreetMap (default), OpenStreetMap France,
+  Humanitarian, OpenTopoMap, basemap.at (Austria), and with your own API key
+  Stadia Maps, Thunderforest, TomTom and CARTO; or any tile server with
+  `{z}/{x}/{y}` URLs (API key in the URL). Picked on the phone's main screen.
+- **Offline maps** — download a country, a region or a town to the phone
+  (*Offline maps* on the main screen): search the area, pick the detail, and
+  the car map draws it from storage with no connection. Where the downloaded
+  detail runs out, the coarser level is shown enlarged instead of a blank map.
+  Downloads follow each provider's terms: they work with your own tile
+  server, basemap.at and (up to 100 MB) Stadia Maps. OpenStreetMap's own
+  servers and most free providers forbid them; the app says so instead of
+  downloading.
+- **Whole countries with no connection** — choose *OSM Scout Server* as the map
+  to have the tiles drawn on the phone by
+  [OSM Scout Server](https://github.com/rinigus/osmscout-server) (from Chum).
+  It needs that app's "raster tiles" profile, its fonts module and the map data
+  downloaded there (that data dates from 2023).
+- **Your own routing server** — any OSRM-compatible server. Default: the public
+  OSRM demo server; FOSSGIS routing (routing.openstreetmap.de) is one tap away.
+- **Live traffic** from TomTom, with your own free API key: the roads on the
+  map are coloured by how the traffic flows, and routes come from TomTom's
+  routing, so the route and the arrival time take the traffic into account,
+  the trip card shows the delay ahead, and a faster route is offered when one
+  turns up. *Routing* on the main screen switches back to an OSRM server.
 - **Speed limits** from OpenStreetMap, with country defaults where a road has none.
 - **EV help** — nearby charging stations, a low-battery warning on long trips,
   charging stops, battery-at-arrival on the cluster.
@@ -141,7 +169,8 @@ Android Auto protocol 1.0, wired) unless noted.
   path now logs its outcome to `~/carfish.log` for diagnosis).
 - **Routing and tiles** default to free shared servers (OSRM demo, OpenStreetMap)
   that can be slow or limit heavy use; set your own on the main screen. Routing
-  needs a connection (no offline routing yet).
+  and search need a connection (no offline routing yet), also when the map
+  itself is offline.
 - **Guidance and system audio** (spoken turn instructions) are not sent to the
   car yet.
 - **Location must be enabled** (Settings → Location) for the map to centre and the
@@ -280,8 +309,10 @@ app/external/carfish-lib   the protocol + USB/wireless library (git submodule)
   to the Carfish executable: the helper checks the caller and refuses anyone
   else.
 - Map tiles, search, speed limits and routing go to the servers you configure
-  (OpenStreetMap, Nominatim and OSRM by default), and live traffic to TomTom
-  only if you add a key.
+  (OpenStreetMap, Nominatim and OSRM by default). Nothing goes to TomTom
+  unless you add a key; with one, the traffic layer asks it for the area on
+  screen, and routing (unless switched to an OSRM server) sends it where the
+  car is, the destination and, for traffic updates, the rest of the route.
 - The dialer only places/tracks calls through the system voicecall daemon; call
   audio is carried by the car's Bluetooth hands-free, not by Carfish.
 

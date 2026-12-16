@@ -21,6 +21,8 @@
 #include "media/mainvolume.h"
 #include "media/micreceiver.h"
 #include "media/navbridge.h"
+#include "map/tileproviders.h"
+#include "map/tilestore.h"
 #include "util/uanetwork.h"
 #include "util/autostartrules.h"
 
@@ -30,9 +32,11 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
+#include <QDBusPendingCall>
 #include <QBuffer>
 #include <QDateTime>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QProcess>
 #include <QFile>
@@ -43,6 +47,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QQmlContext>
 #include <QQmlEngine>
 #include <QStandardPaths>
 #include <QStringList>
@@ -114,6 +119,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     , m_phone(new PhoneManager(this))
     , m_leds(new LedController(this))
     , m_screen(new CarScreen(engine, this))
+    , m_tiles(new TileStore(this))
 {
     // A session that ended without cleaning up (crash, kill) left the phone's
     // media volume at the top step it held for the car: give the user's back.
@@ -128,7 +134,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     if (m_engine) {
         m_namFactory = new UaNetworkAccessManagerFactory;
         m_engine->setNetworkAccessManagerFactory(m_namFactory);
+        // Offline map areas: the car map reads stored tiles from it, the
+        // phone UI manages the downloads.
+        m_engine->rootContext()->setContextProperty(QStringLiteral("tileStore"), m_tiles);
     }
+    connect(m_tiles, &TileStore::log, this, &Controller::appendLog);
     // Let the car QML drop diagnostics into the durable log (carScreen.log(...)).
     connect(m_screen, &CarScreen::logMessage, this, &Controller::appendLog);
     connect(m_phone, &PhoneManager::log, this, &Controller::appendLog);
@@ -142,6 +152,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
             setTrafficEnabled(m_screen->trafficEnabled());
     });
     m_screen->setMapHeadingUp(mapHeadingUp());
+    m_screen->setMapTilt(mapTilt());
     syncMapServers();
     // Car Settings screen: day/night theme and driving side, saved as changed.
     m_screen->setThemeMode(m_settings.value(QStringLiteral("themeMode"), QStringLiteral("auto")).toString());
@@ -175,6 +186,10 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         const QPointF p = m_screen->lastFix();
         m_settings.setValue(QStringLiteral("lastFixLat"), p.x());
         m_settings.setValue(QStringLiteral("lastFixLon"), p.y());
+    });
+    connect(m_screen, &CarScreen::mapTiltChanged, this, [this] {
+        if (m_screen->mapTilt() != mapTilt())
+            setMapTilt(m_screen->mapTilt());
     });
     connect(m_screen, &CarScreen::mapHeadingUpChanged, this, [this] {
         if (m_screen->mapHeadingUp() != mapHeadingUp())
@@ -478,6 +493,12 @@ void Controller::setTrafficKey(const QString &key)
     if (m_screen)
         m_screen->setTrafficKey(key);
     emit trafficKeyChanged();
+    // TomTom routing uses this key, and so does the TomTom map unless it
+    // was given its own.
+    syncMapServers();
+    emit routingUrlChanged();
+    if (tileProvider() == QLatin1String(TileProviders::kTomTom))
+        emit tileKeyChanged();
 }
 
 bool Controller::trafficEnabled() const
@@ -496,8 +517,81 @@ void Controller::setTrafficEnabled(bool on)
     emit trafficEnabledChanged();
 }
 
-static const QString kDefaultTileUrl = QStringLiteral("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
 static const QString kDefaultRoutingUrl = QStringLiteral("https://router.project-osrm.org");
+
+QVariantList Controller::tileProviders() const
+{
+    QVariantList out;
+    for (const TileProvider &p : TileProviders::all()) {
+        QVariantMap m;
+        m[QStringLiteral("id")] = p.id;
+        m[QStringLiteral("name")] = p.name;
+        m[QStringLiteral("about")] = p.about;
+        m[QStringLiteral("needsKey")] = p.needsKey();
+        m[QStringLiteral("keySite")] = p.keySite;
+        m[QStringLiteral("lookAhead")] = p.lookAhead > 0;
+        m[QStringLiteral("night")] = !p.nightUrl.isEmpty();
+        m[QStringLiteral("hiRes")] = !p.hiUrl.isEmpty();
+        m[QStringLiteral("installed")] = p.id != QLatin1String(TileProviders::kOsmScout)
+                                         || TileProviders::osmScoutInstalled();
+        out.append(m);
+    }
+    return out;
+}
+
+// Settings from before the provider list had only a custom URL or nothing.
+QString Controller::tileProvider() const
+{
+    const QString id = m_settings.value(QStringLiteral("tileProvider")).toString();
+    if (id.isEmpty())
+        return QString::fromLatin1(tileUrl().isEmpty() ? TileProviders::kOsm : TileProviders::kCustom);
+    return TileProviders::find(id).id;
+}
+
+void Controller::setTileProvider(const QString &id)
+{
+    const QString known = TileProviders::find(id).id;
+    if (known == tileProvider() && m_settings.contains(QStringLiteral("tileProvider")))
+        return;
+    m_settings.setValue(QStringLiteral("tileProvider"), known);
+    m_settings.sync();
+    syncMapServers();
+    emit tileProviderChanged();
+    emit tileKeyChanged();
+}
+
+QString Controller::tileKey() const
+{
+    const QString id = tileProvider();
+    const QString key = m_settings.value(QStringLiteral("tileKeys/") + id).toString();
+    if (key.isEmpty() && id == QLatin1String(TileProviders::kTomTom))
+        return trafficKey();
+    return key;
+}
+
+bool Controller::tileHiRes() const
+{
+    return m_settings.value(QStringLiteral("tileHiRes"), true).toBool();
+}
+
+void Controller::setTileHiRes(bool on)
+{
+    if (on == tileHiRes())
+        return;
+    m_settings.setValue(QStringLiteral("tileHiRes"), on);
+    syncMapServers();
+    emit tileHiResChanged();
+}
+
+void Controller::setTileKey(const QString &key)
+{
+    const QString k = key.trimmed();
+    if (k == tileKey())
+        return;
+    m_settings.setValue(QStringLiteral("tileKeys/") + tileProvider(), k);
+    syncMapServers();
+    emit tileKeyChanged();
+}
 
 QString Controller::tileUrl() const
 {
@@ -516,6 +610,10 @@ void Controller::setTileUrl(const QString &url)
 
 QString Controller::routingUrl() const
 {
+    // Never chosen: TomTom's routing once there is a TomTom key (routes and
+    // arrival times then follow live traffic), else the OSRM demo server.
+    if (!m_settings.contains(QStringLiteral("routingUrl")))
+        return trafficKey().isEmpty() ? QString() : QStringLiteral("tomtom");
     return m_settings.value(QStringLiteral("routingUrl")).toString();
 }
 
@@ -537,19 +635,107 @@ bool Controller::validTileUrl(const QString &url)
         && u.contains(QLatin1String("{y}"));
 }
 
-// What the car map uses: the user's servers when set (and, for tiles, usable),
-// else the defaults. The tile template also tells the network layer which
-// requests are base-map tiles, so a custom provider's tiles are cached too.
+// What the car map uses: the chosen tile provider when it is usable (its key
+// is set, a custom URL is valid), else OpenStreetMap; the user's routing
+// server when set, else the default. The tile template also tells the
+// network layer which requests are base-map tiles, so every provider's tiles
+// are cached, and the offline store which provider its downloads come from.
 void Controller::syncMapServers()
 {
-    const QString tiles = validTileUrl(tileUrl()) ? tileUrl().trimmed() : kDefaultTileUrl;
+    const TileProvider *p = &TileProviders::find(tileProvider());
+    // The provider's tile URLs: day, night, and both in double resolution.
+    // {key} takes the API key; a custom URL may hold {r}, which becomes
+    // "@2x" for double resolution and nothing otherwise.
+    QString tiles, night, hi, hiNight;
+    if (p->id == QLatin1String(TileProviders::kCustom)) {
+        if (validTileUrl(tileUrl())) {
+            const QString custom = tileUrl().trimmed();
+            tiles = custom;
+            tiles.remove(QLatin1String("{r}"));
+            if (custom.contains(QLatin1String("{r}"))) {
+                hi = custom;
+                hi.replace(QLatin1String("{r}"), QLatin1String("@2x"));
+            }
+        }
+    } else {
+        tiles = p->url;
+        night = p->nightUrl;
+        hi = p->hiUrl;
+        hiNight = p->hiNightUrl;
+        if (tiles.contains(QLatin1String("{key}"))) {
+            const QString key = tileKey();
+            const QString enc = QString::fromLatin1(QUrl::toPercentEncoding(key));
+            if (key.isEmpty())
+                tiles.clear();
+            for (QString *t : { &tiles, &night, &hi, &hiNight })
+                t->replace(QLatin1String("{key}"), enc);
+        }
+    }
+    const bool fallback = tiles.isEmpty();
+    if (fallback) {
+        p = &TileProviders::find(QString::fromLatin1(TileProviders::kOsm));
+        tiles = p->url;
+        night = p->nightUrl;
+        hi = p->hiUrl;
+        hiNight = p->hiNightUrl;
+    }
+    if (!tileHiRes()) {
+        hi.clear();
+        hiNight.clear();
+    }
     const QString route = routingUrl().trimmed();
     const bool routeOk = route.startsWith(QLatin1String("https://")) || route.startsWith(QLatin1String("http://"));
-    UaNetworkAccessManager::setTileTemplate(tiles);
+    UaNetworkAccessManager::setTileTemplates({ tiles, night, hi, hiNight }, p->cacheGraceDays);
     if (m_screen) {
-        m_screen->setTileUrl(tiles);
-        m_screen->setRoutingUrl(routeOk ? route : kDefaultRoutingUrl);
+        CarScreen::TileSource source;
+        source.url = tiles;
+        source.nightUrl = night;
+        source.hiUrl = hi;
+        source.hiNightUrl = hiNight;
+        source.attribution = p->attribution;
+        source.maxZoom = p->maxZoom;
+        source.lookAhead = p->lookAhead;
+        m_screen->setTileSource(source);
+        // "tomtom": TomTom's routing, which needs the traffic key.
+        if (route == QLatin1String("tomtom") && !trafficKey().isEmpty())
+            m_screen->setRoutingUrl(route);
+        else
+            m_screen->setRoutingUrl(routeOk ? route : kDefaultRoutingUrl);
     }
+    TileStore::Source src;
+    src.set = p->id;
+    if (p->id == QLatin1String(TileProviders::kCustom)) {
+        // One set of stored tiles per custom server, whatever key its URL carries.
+        const QString base = tiles.section(QLatin1Char('?'), 0, 0);
+        src.set += QLatin1Char('-') + QString::fromLatin1(
+            QCryptographicHash::hash(base.toUtf8(), QCryptographicHash::Sha1).toHex().left(10));
+    }
+    src.name = p->name;
+    src.url = tiles;
+    src.maxZoom = p->maxZoom;
+    src.bulkLimit = p->bulkLimit;
+    src.byteLimit = p->byteLimit;
+    src.note = p->offlineNote;
+    src.parallel = p->parallel;
+    src.sizeFactor = p->sizeFactor;
+    m_tiles->setSource(src);
+    if (p->id == QLatin1String(TileProviders::kOsmScout))
+        wakeOsmScout();
+    if (fallback != m_tileFallback) {
+        m_tileFallback = fallback;
+        emit tileFallbackChanged();
+    }
+}
+
+// OSM Scout Server starts on a call to its D-Bus name and stays up while a
+// caller that said Connect() is on the bus. Harmless when it isn't installed.
+void Controller::wakeOsmScout()
+{
+    QDBusConnection::sessionBus().asyncCall(
+        QDBusMessage::createMethodCall(QStringLiteral("io.github.rinigus.OSMScoutServer"),
+                                       QStringLiteral("/io/github/rinigus/OSMScoutServer"),
+                                       QStringLiteral("io.github.rinigus.OSMScoutServer"),
+                                       QStringLiteral("Connect")));
 }
 
 double Controller::batteryCapacityKwh() const
@@ -662,6 +848,19 @@ void Controller::setScreenCalibrating(bool on)
     emit screenCalibratingChanged();
 }
 
+bool Controller::mapTilt() const
+{
+    return m_settings.value(QStringLiteral("mapTilt"), false).toBool();
+}
+void Controller::setMapTilt(bool on)
+{
+    if (on == mapTilt())
+        return;
+    m_settings.setValue(QStringLiteral("mapTilt"), on);
+    m_settings.sync();
+    if (m_screen)
+        m_screen->setMapTilt(on);
+}
 bool Controller::mapHeadingUp() const
 {
     return m_settings.value(QStringLiteral("mapHeadingUp"), false).toBool();
@@ -812,6 +1011,9 @@ void Controller::startSession(carfish::Transport *transport)
     if (m_transport)
         m_transport->deleteLater();
     m_transport = transport;
+    // An on-phone map server may have been closed since the app started.
+    if (!m_tileFallback && tileProvider() == QLatin1String(TileProviders::kOsmScout))
+        wakeOsmScout();
 
     carfish::Session::Config cfg;
     cfg.certPath = certPath();

@@ -12,6 +12,81 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   how its touches map. The settings are kept per car and apply at once while
   connected: while the page is open, the car screen shows a red frame at the
   edges of the picture and a circle where each tap landed.
+- **A choice of maps.** The main screen has a list of map providers:
+  OpenStreetMap (as before), OpenStreetMap France, Humanitarian, OpenTopoMap,
+  basemap.at (Austria), and with your own API key Stadia Maps, Thunderforest,
+  TomTom (it uses the live-traffic key) and CARTO. A custom tile server is
+  still there. The map shows the chosen provider's credit line, and a
+  provider that stops at a coarser zoom level is drawn enlarged beyond it.
+- **Offline maps.** *Offline maps* on the main screen downloads a country, a
+  region or a town to the phone: search the area, pick the detail (overview,
+  roads, streets, full), and see the size first. The car map then draws that
+  area from storage, with no connection, and shows the coarser level enlarged
+  where the detail runs out. Downloads can be paused, resumed, updated and
+  deleted, and go on with the screen off while Carfish is open.
+- **Downloads respect the provider's terms.** OpenStreetMap's servers and most
+  free providers forbid downloading areas, so the app refuses there and says
+  why. Downloads work with your own tile server, with basemap.at, and up to
+  100 MB with Stadia Maps.
+- **OSM Scout Server as the map.** For whole countries with no connection,
+  Carfish can take its tiles from OSM Scout Server on the phone, and starts it
+  when needed. It needs that app's raster tiles profile and map data.
+
+- **Real night maps.** At night the car map shows the provider's own night
+  style where it has one (TomTom, Stadia Maps, Thunderforest, CARTO, OSM Scout
+  Server) instead of the day map under a dark tint. The switch keeps the old
+  map on screen until the new one has loaded. Other providers are dimmed as
+  before; the provider list says which have a night style.
+
+- **Large, sharp map.** With a provider that has double-resolution tiles
+  (TomTom, Stadia Maps, Thunderforest, CARTO, basemap.at, OSM Scout Server, or
+  a custom URL with `{r}`) the car map shows the same area with text and roads
+  twice the size, in full sharpness. On by default; *Large, sharp map* on the
+  main screen turns it off. Downloaded areas stay in normal resolution and
+  are used when there is no connection.
+
+- **Routes that follow live traffic.** With a TomTom key set, routes now come
+  from TomTom's routing instead of the OSRM demo server: the route, the time
+  left and the arrival time take the traffic into account, and are brought up
+  to date every 5 to 15 minutes on the way. The trip card shows the delay
+  ahead ("9 min delay", amber from 3 minutes, red from 10), and the slow
+  stretches of the route are drawn orange and red. When another route would
+  save a few minutes, a *Faster route* card offers it: a tap takes it, and it
+  goes away by itself otherwise. Motorway exits are named by number and
+  signpost. *Routing* on the main screen switches back to an OSRM server; if
+  TomTom doesn't answer, a route still comes from OSRM.
+- **3D view.** The compass button now steps through north-up, heading-up and
+  3D: the map laid back and seen from behind the car, with the road ahead
+  running into the distance. The choice is kept between drives.
+
+### Improvements
+- **The map no longer blanks while driving.** A zoom step (by hand, or with
+  speed during navigation) used to clear the whole map until the new tiles
+  arrived; the previous level now stays underneath until they do. A coarser
+  backdrop is loaded around the car, so a tile that is late shows blurred
+  instead of empty. Tiles nearest the car load first, and tiles already on
+  screen are kept when the map moves on.
+- **The map loads ahead of the car.** The margin of tiles loaded around the
+  view now leans the way the car is going: twice as far ahead, half as far
+  behind. With a provider that allows it (your own tile server, basemap.at,
+  Stadia Maps, OSM Scout Server) the map also loads the next minute and a half
+  of the route before the car gets there, or the road straight ahead when no
+  route is set, and the next zoom level before a speed zoom step. A
+  coverage gap then passes unnoticed. OpenStreetMap's own servers and the
+  other free ones forbid loading ahead of the view, so there it is the margin
+  only; the provider list says which is which.
+- **Steadier zoom with speed.** Zooming back in waits until the speed is well
+  under the threshold, and steps are at least 15 s apart, so a speed around
+  60 or 100 km/h doesn't keep redrawing the map.
+- **Fewer false "off route" reroutes.** The distance to the route is measured
+  to its line, not to its nearest point, so a long straight stretch with few
+  points no longer counts as leaving it. A route that arrives after the car
+  has moved on skips the instructions already behind it.
+- A route request still on its way when navigation is stopped no longer
+  starts it again.
+- The tile cache holds 1 GB instead of 300 MB.
+- A tile that fails to load is logged without its query string, so an API key
+  no longer ends up in the log.
 
 ### Fixes
 - **Touch on head units that copy their picture size into the touch panel**

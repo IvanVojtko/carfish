@@ -117,40 +117,127 @@ Page {
 
             ComboBox {
                 id: tileBox
-                property bool custom: controller.tileUrl !== ""
-                label: qsTr("Map tiles")
-                currentIndex: custom ? 1 : 0
+                property var providers: controller.tileProviders
+                function indexOf(id) {
+                    for (var i = 0; i < providers.length; ++i)
+                        if (providers[i].id === id) return i
+                    return 0
+                }
+                // The provider in use; the index only follows it. (Silica
+                // sets currentIndex itself while the menu fills, so a
+                // binding on it would not hold, and would be read as a choice.)
+                readonly property var current: providers[indexOf(controller.tileProvider)]
+                property bool ready: false
+                function follow() {
+                    var i = indexOf(controller.tileProvider)
+                    if (currentIndex !== i) currentIndex = i
+                }
+                label: qsTr("Map")
+                description: current.about + " "
+                    + (current.night ? qsTr("It has its own night style.") + " " : "")
+                    + (current.hiRes ? qsTr("It has double-resolution tiles.") + " " : "")
+                    + (current.lookAhead
+                    ? qsTr("The car map is loaded ahead along the route.")
+                    : qsTr("Its terms don't allow loading the map ahead of the car."))
+                Component.onCompleted: { follow(); ready = true }
+                onCurrentIndexChanged: if (ready && currentIndex >= 0 && currentIndex < providers.length
+                                               && providers[currentIndex].id !== controller.tileProvider)
+                                           controller.tileProvider = providers[currentIndex].id
+                Connections {
+                    target: controller
+                    onTileProviderChanged: tileBox.follow()
+                }
                 menu: ContextMenu {
-                    MenuItem {
-                        text: qsTr("OpenStreetMap")
-                        onClicked: { tileBox.custom = false; controller.tileUrl = "" }
-                    }
-                    MenuItem {
-                        text: qsTr("Custom tile server")
-                        onClicked: tileBox.custom = true
+                    Repeater {
+                        model: tileBox.providers
+                        MenuItem { text: modelData.name }
                     }
                 }
             }
 
             TextField {
+                id: tileKeyField
                 width: parent.width
-                visible: tileBox.custom
+                visible: tileBox.current.needsKey
+                label: controller.tileFallback
+                       ? qsTr("API key from %1; OpenStreetMap is used meanwhile").arg(tileBox.current.keySite)
+                       : qsTr("API key (%1)").arg(tileBox.current.keySite)
+                placeholderText: qsTr("API key from %1").arg(tileBox.current.keySite)
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+                Component.onCompleted: text = controller.tileKey
+                onTextChanged: if (visible && text !== controller.tileKey) controller.tileKey = text
+                Connections {
+                    target: controller
+                    onTileKeyChanged: if (tileKeyField.text !== controller.tileKey)
+                                          tileKeyField.text = controller.tileKey
+                }
+            }
+
+            TextField {
+                width: parent.width
+                visible: tileBox.current.id === "custom"
                 label: text !== "" && !controller.validTileUrl(text)
                        ? qsTr("Needs https://, {z}, {x} and {y}; OpenStreetMap is used meanwhile")
                        : qsTr("Tile URL ({z}/{x}/{y}, API key in the URL)")
-                placeholderText: "https://tile.example.com/{z}/{x}/{y}.png?apikey=…"
+                placeholderText: "https://tile.example.com/{z}/{x}/{y}{r}.png?apikey=…"
                 inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 text: controller.tileUrl
                 onTextChanged: controller.tileUrl = text
             }
 
+            TextSwitch {
+                visible: tileBox.current.hiRes
+                         || (tileBox.current.id === "custom" && controller.tileUrl.indexOf("{r}") >= 0)
+                text: qsTr("Large, sharp map")
+                description: qsTr("Double-resolution tiles: the car map shows the same area with text "
+                                  + "and roads twice the size. Downloaded areas stay in normal resolution "
+                                  + "and are used when there is no connection.")
+                checked: controller.tileHiRes
+                onClicked: controller.tileHiRes = checked
+            }
+
+            Label {
+                visible: tileBox.current.id === "osmscout" && !tileBox.current.installed
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeExtraSmall
+                color: Theme.highlightColor
+                text: qsTr("OSM Scout Server isn't installed. Until it is, the map stays empty.")
+            }
+
+            ValueButton {
+                label: qsTr("Offline maps")
+                value: tileStore.summary !== "" ? tileStore.summary : qsTr("None")
+                description: qsTr("Areas kept on the phone: the map draws them without a connection.")
+                onClicked: pageStack.push(Qt.resolvedUrl("OfflineMapsPage.qml"))
+            }
+
             ComboBox {
                 id: routeBox
                 readonly property string fossgis: "https://routing.openstreetmap.de/routed-car"
-                property bool custom: controller.routingUrl !== "" && controller.routingUrl !== fossgis
+                readonly property bool tomtom: controller.routingUrl === "tomtom"
+                property bool custom: controller.routingUrl !== "" && controller.routingUrl !== fossgis && !tomtom
                 label: qsTr("Routing")
-                currentIndex: custom ? 2 : controller.routingUrl === fossgis ? 1 : 0
+                // Set from the setting, not bound to it: ComboBox sets
+                // currentIndex itself while the menu fills, which would
+                // break a binding (and the setting can change on its own,
+                // when a TomTom key is added).
+                function follow() {
+                    var i = custom ? 3 : controller.routingUrl === fossgis ? 2 : tomtom ? 0 : 1
+                    if (currentIndex !== i) currentIndex = i
+                }
+                Component.onCompleted: follow()
+                onCustomChanged: follow()
+                Connections {
+                    target: controller
+                    onRoutingUrlChanged: routeBox.follow()
+                }
                 menu: ContextMenu {
+                    MenuItem {
+                        text: qsTr("TomTom, with live traffic")
+                        onClicked: { routeBox.custom = false; controller.routingUrl = "tomtom" }
+                    }
                     MenuItem {
                         text: qsTr("OSRM demo server")
                         onClicked: { routeBox.custom = false; controller.routingUrl = "" }
@@ -182,9 +269,14 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.fontSizeExtraSmall
                 color: Theme.secondaryColor
-                text: qsTr("The defaults are free, shared servers that can be slow or limit "
-                           + "heavy use. Any OSRM-compatible routing server works, and any "
-                           + "tile server with {z}/{x}/{y} URLs (put the API key in the URL).")
+                text: routeBox.tomtom
+                      ? (controller.trafficKey !== ""
+                         ? qsTr("Routes and arrival times follow live traffic, and a faster route is "
+                                + "offered when one turns up. Uses the TomTom key under Live traffic.")
+                         : qsTr("Needs the TomTom key under Live traffic; until it is set, the OSRM "
+                                + "demo server is used."))
+                      : qsTr("The OSRM servers are free and shared: they can be slow or limit heavy "
+                             + "use, and know nothing about traffic. Any OSRM-compatible server works.")
             }
 
             SectionHeader { text: qsTr("Live traffic") }
@@ -261,5 +353,12 @@ Page {
         }
 
         VerticalScrollDecorator { }
+    }
+
+    // A download of an offline area goes on with the screen off. Loaded on
+    // its own, so a phone without the keep-alive module still gets the page.
+    Loader {
+        source: Qt.resolvedUrl("../components/StayAwake.qml")
+        onLoaded: item.enabled = Qt.binding(function() { return tileStore.busy })
     }
 }
