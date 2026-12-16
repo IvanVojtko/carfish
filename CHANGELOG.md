@@ -4,6 +4,22 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### New features
+- **Car screen adjustments.** For a head unit that describes its screen
+  wrongly, *Car screen* on the main screen sets the margins by hand and picks
+  how its touches map. The settings are kept per car and apply at once while
+  connected: while the page is open, the car screen shows a red frame at the
+  edges of the picture and a circle where each tap landed.
+
+### Fixes
+- **Touch on head units that copy their picture size into the touch panel**
+  (e.g. a SmartScreen Tcar with a 1280x475 visible picture): taps landed
+  above the finger, by up to 160 px at the bottom of the screen.
+- **App names with accents** (e.g. "Čítačka") showed garbled in the car's
+  app list.
+
 ## 0.6.0 (2026-12-13)
 
 ### New features

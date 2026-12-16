@@ -25,6 +25,8 @@
 #include "util/autostartrules.h"
 
 #include <QDBusArgument>
+#include <QMargins>
+#include <QUrl>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
@@ -153,6 +155,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.sync();
     });
     m_screen->setEvCapacityKwh(batteryCapacityKwh());
+    m_screenCar = m_settings.value(QStringLiteral("carScreen/last")).toString();
     // Saved places (Home/Work + recent destinations) for the car's search screen.
     m_screen->loadPlaces(m_settings.value(QStringLiteral("places")).toMap(),
                          m_settings.value(QStringLiteral("recentPlaces")).toList());
@@ -568,6 +571,97 @@ void Controller::setBatteryCapacityKwh(double kwh)
     emit batteryCapacityKwhChanged();
 }
 
+// ----------------------------------------------------------- car screen
+// Corrections for a head unit that describes its screen wrongly, kept per car
+// under carScreen/<car name>/{adjust,report}/.
+
+static const char *const kScreenSides[] = { "left", "top", "right", "bottom" };
+
+static QString screenGroup(const QString &car)
+{
+    return QStringLiteral("carScreen/") + QString::fromLatin1(QUrl::toPercentEncoding(car));
+}
+
+static carfish::Session::ScreenAdjust toScreenAdjust(const QVariantMap &m)
+{
+    carfish::Session::ScreenAdjust a;
+    a.overrideMargins = m.value(QStringLiteral("override")).toBool();
+    a.margins = QMargins(qMax(0, m.value(QStringLiteral("left")).toInt()),
+                         qMax(0, m.value(QStringLiteral("top")).toInt()),
+                         qMax(0, m.value(QStringLiteral("right")).toInt()),
+                         qMax(0, m.value(QStringLiteral("bottom")).toInt()));
+    a.touch = carfish::TouchMapper::Source(qBound(0, m.value(QStringLiteral("touch")).toInt(), 3));
+    return a;
+}
+
+QVariantMap Controller::screenReport() const
+{
+    QVariantMap m;
+    const QString g = screenGroup(m_screenCar) + QStringLiteral("/report/");
+    const int w = m_settings.value(g + QStringLiteral("frameWidth"), 0).toInt();
+    m.insert(QStringLiteral("known"), !m_screenCar.isEmpty() && w > 0);
+    m.insert(QStringLiteral("frameWidth"), w);
+    m.insert(QStringLiteral("frameHeight"), m_settings.value(g + QStringLiteral("frameHeight"), 0).toInt());
+    for (const char *side : kScreenSides)
+        m.insert(QLatin1String(side), m_settings.value(g + QLatin1String(side), 0).toInt());
+    m.insert(QStringLiteral("panelWidth"), m_settings.value(g + QStringLiteral("panelWidth"), 0).toInt());
+    m.insert(QStringLiteral("panelHeight"), m_settings.value(g + QStringLiteral("panelHeight"), 0).toInt());
+    return m;
+}
+
+QVariantMap Controller::screenAdjust() const
+{
+    QVariantMap m;
+    const QString g = screenGroup(m_screenCar) + QStringLiteral("/adjust/");
+    m.insert(QStringLiteral("override"), m_settings.value(g + QStringLiteral("override"), false).toBool());
+    for (const char *side : kScreenSides)
+        m.insert(QLatin1String(side), m_settings.value(g + QLatin1String(side), 0).toInt());
+    m.insert(QStringLiteral("touch"), m_settings.value(g + QStringLiteral("touch"), 0).toInt());
+    return m;
+}
+
+void Controller::setScreenAdjust(const QVariantMap &adjust)
+{
+    if (m_screenCar.isEmpty())
+        return;
+    const carfish::Session::ScreenAdjust a = toScreenAdjust(adjust);
+    const QString g = screenGroup(m_screenCar) + QStringLiteral("/adjust/");
+    m_settings.setValue(g + QStringLiteral("override"), a.overrideMargins);
+    m_settings.setValue(g + QStringLiteral("left"), a.margins.left());
+    m_settings.setValue(g + QStringLiteral("top"), a.margins.top());
+    m_settings.setValue(g + QStringLiteral("right"), a.margins.right());
+    m_settings.setValue(g + QStringLiteral("bottom"), a.margins.bottom());
+    m_settings.setValue(g + QStringLiteral("touch"), int(a.touch));
+    m_settings.sync();
+    if (m_session && m_screenCarConnected)
+        m_session->setScreenAdjust(a);
+    emit screenAdjustChanged();
+}
+
+void Controller::resetScreenAdjust()
+{
+    if (m_screenCar.isEmpty())
+        return;
+    m_settings.remove(screenGroup(m_screenCar) + QStringLiteral("/adjust"));
+    m_settings.sync();
+    if (m_session && m_screenCarConnected)
+        m_session->setScreenAdjust(carfish::Session::ScreenAdjust());
+    emit screenAdjustChanged();
+}
+
+bool Controller::screenCalibrating() const
+{
+    return m_screen->calibrating();
+}
+
+void Controller::setScreenCalibrating(bool on)
+{
+    if (on == m_screen->calibrating())
+        return;
+    m_screen->setCalibrating(on);
+    emit screenCalibratingChanged();
+}
+
 bool Controller::mapHeadingUp() const
 {
     return m_settings.value(QStringLiteral("mapHeadingUp"), false).toBool();
@@ -747,6 +841,34 @@ void Controller::startSession(carfish::Transport *transport)
                                                      audio, this);
     m_session = session;
     session->setBatteryCapacityKwh(batteryCapacityKwh());
+    // Car screen adjustments are per car: the car names itself before its
+    // video is set up, so its adjustment is in place for the first frame.
+    connect(session, &carfish::Session::carIdentified, this, [this, session](const QString &name) {
+        m_screenCar = name.isEmpty() ? QStringLiteral("Unnamed car") : name;
+        m_screenCarConnected = true;
+        m_settings.setValue(QStringLiteral("carScreen/last"), m_screenCar);
+        m_settings.sync();
+        session->setScreenAdjust(toScreenAdjust(screenAdjust()));
+        emit screenCarChanged();
+        emit screenReportChanged();
+        emit screenAdjustChanged();
+    });
+    connect(session, &carfish::Session::screenReported, this,
+            [this](const QSize &frame, const QMargins &m, const QSize &panel) {
+        if (m_screenCar.isEmpty())
+            return;
+        const QString g = screenGroup(m_screenCar) + QStringLiteral("/report/");
+        m_settings.setValue(g + QStringLiteral("frameWidth"), frame.width());
+        m_settings.setValue(g + QStringLiteral("frameHeight"), frame.height());
+        m_settings.setValue(g + QStringLiteral("left"), m.left());
+        m_settings.setValue(g + QStringLiteral("top"), m.top());
+        m_settings.setValue(g + QStringLiteral("right"), m.right());
+        m_settings.setValue(g + QStringLiteral("bottom"), m.bottom());
+        m_settings.setValue(g + QStringLiteral("panelWidth"), panel.width());
+        m_settings.setValue(g + QStringLiteral("panelHeight"), panel.height());
+        m_settings.sync();
+        emit screenReportChanged();
+    });
     if (cfg.bluetoothPairing) {
         // The phone's side of the pairing the car may start (BlueZ).
         if (!m_btPairer) {
@@ -938,6 +1060,10 @@ void Controller::savePreviewFrame(const QImage &rgba)
 
 void Controller::endSession(const QString &reason)
 {
+    if (m_screenCarConnected) {
+        m_screenCarConnected = false;
+        emit screenCarChanged();
+    }
     m_usbAutoTimer.stop();
     m_usbAuto = false;
     if (m_session) {

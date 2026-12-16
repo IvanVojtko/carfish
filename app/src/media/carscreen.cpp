@@ -115,7 +115,76 @@ void CarScreen::setLayout(const QRect &contentRect, const QMargins &contentInset
         ui = visible;
     m_root->setPosition(ui.topLeft());
     m_root->setSize(ui.size());
+    m_visible = visible;
+    updateOverlay();
     qCInfo(lcScreen) << "car UI at" << ui << "visible" << visible << "insets" << contentInsets;
+}
+
+// Drawn over the car UI while the user adjusts the car screen: the edge of the
+// visible area (all four sides should just show on the car's screen) and a
+// mark where each tap landed. No MouseArea: touches go through to the UI.
+static const char kOverlayQml[] = R"(
+import QtQuick 2.6
+Item {
+    property rect visibleRect
+    function showTap(x, y) {
+        mark.x = x - mark.width / 2
+        mark.y = y - mark.height / 2
+        fade.restart()
+    }
+    Rectangle {
+        x: visibleRect.x; y: visibleRect.y
+        width: visibleRect.width; height: visibleRect.height
+        color: "transparent"; border.color: "#ff3b30"; border.width: 4
+    }
+    Rectangle {
+        id: mark
+        width: Math.round(Math.min(visibleRect.width, visibleRect.height) * 0.1)
+        height: width; radius: width / 2
+        color: "#55ff3b30"; border.color: "#ff3b30"; border.width: 3
+        opacity: 0
+        Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: "#ffffff" }
+    }
+    SequentialAnimation {
+        id: fade
+        PropertyAction { target: mark; property: "opacity"; value: 1 }
+        PauseAnimation { duration: 1200 }
+        NumberAnimation { target: mark; property: "opacity"; to: 0; duration: 400 }
+    }
+}
+)";
+
+void CarScreen::setCalibrating(bool on)
+{
+    if (m_calibrating == on)
+        return;
+    m_calibrating = on;
+    updateOverlay();
+}
+
+void CarScreen::updateOverlay()
+{
+    if (!m_calibrating || !m_window) {
+        delete m_overlay;
+        m_overlay = nullptr;
+        return;
+    }
+    if (!m_overlay) {
+        if (!m_overlayComponent) {
+            m_overlayComponent = new QQmlComponent(m_engine, this);
+            m_overlayComponent->setData(QByteArray(kOverlayQml), QUrl(QStringLiteral("qrc:/carfish/CalibrationOverlay.qml")));
+        }
+        m_overlay = qobject_cast<QQuickItem *>(m_overlayComponent->create());
+        if (!m_overlay) {
+            qCWarning(lcScreen) << "calibration overlay:" << m_overlayComponent->errorString();
+            return;
+        }
+        m_overlay->setParentItem(m_window->contentItem());
+        m_overlay->setZ(1e6);
+    }
+    m_overlay->setSize(m_window->size());
+    const QRect frame(QPoint(), m_window->size());
+    m_overlay->setProperty("visibleRect", QRectF(m_visible.isValid() ? m_visible : frame));
 }
 
 void CarScreen::stop()
@@ -123,6 +192,8 @@ void CarScreen::stop()
     m_frameTimer.stop();
     if (m_context && m_surface)
         m_context->makeCurrent(m_surface);
+    delete m_overlay;
+    m_overlay = nullptr;
     delete m_root;
     m_root = nullptr;
     delete m_component;
@@ -332,6 +403,8 @@ void CarScreen::touch(TouchAction action, const QPointF &pos)
         type = QEvent::MouseButtonRelease;
         buttons = Qt::NoButton;
     }
+    if (m_overlay && action == Press)
+        QMetaObject::invokeMethod(m_overlay, "showTap", Q_ARG(QVariant, pos.x()), Q_ARG(QVariant, pos.y()));
     QMouseEvent ev(type, pos, pos, pos, Qt::LeftButton, buttons, Qt::NoModifier);
     QCoreApplication::sendEvent(m_window, &ev);
 }

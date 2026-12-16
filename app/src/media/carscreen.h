@@ -120,6 +120,11 @@ public:
     enum TouchAction { Press, Release, Move };
     void touch(TouchAction action, const QPointF &pos);
 
+    // While the user adjusts the car screen on the phone: outline the visible
+    // area and mark every tap, over whatever the car QML draws.
+    void setCalibrating(bool on);
+    bool calibrating() const { return m_calibrating; }
+
     // Set a property on the car QML root (e.g. "playing"); no-op if not running.
     void setCarProperty(const QString &name, const QVariant &value);
 
@@ -151,6 +156,7 @@ signals:
 
 private:
     void render();
+    void updateOverlay();
 
     QQmlEngine *m_engine;
     QOpenGLContext *m_context = nullptr;
@@ -160,6 +166,10 @@ private:
     QOpenGLFramebufferObject *m_fbo = nullptr;
     QQmlComponent *m_component = nullptr;
     QQuickItem *m_root = nullptr;
+    bool m_calibrating = false;
+    QRect m_visible;                       // the visible area, in frame pixels
+    QQmlComponent *m_overlayComponent = nullptr;
+    QQuickItem *m_overlay = nullptr;       // calibration marks, above m_root
     QTimer m_frameTimer;
     bool m_nightMode = false;        // sensor value
     QString m_themeMode = QStringLiteral("auto");

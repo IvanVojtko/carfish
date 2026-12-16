@@ -34,6 +34,7 @@ void AppRegistry::refresh()
                 continue;
 
             QSettings de(fi.absoluteFilePath(), QSettings::IniFormat);
+            de.setIniCodec("UTF-8"); // desktop files are UTF-8; Qt 5 reads INI as Latin-1
             de.beginGroup(QStringLiteral("Desktop Entry"));
             if (de.value(QStringLiteral("Type")).toString() != QLatin1String("Application"))
                 continue;

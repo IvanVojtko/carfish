@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 
 class QImage;
 
@@ -57,6 +58,19 @@ class Controller : public QObject
     Q_PROPERTY(QString tileUrl READ tileUrl WRITE setTileUrl NOTIFY tileUrlChanged)
     Q_PROPERTY(QString routingUrl READ routingUrl WRITE setRoutingUrl NOTIFY routingUrlChanged)
     Q_PROPERTY(double batteryCapacityKwh READ batteryCapacityKwh WRITE setBatteryCapacityKwh NOTIFY batteryCapacityKwhChanged)
+    // Car screen adjustments (Settings > Car screen), kept per car: for the
+    // connected car, else the last one ("" before any car connected).
+    Q_PROPERTY(QString screenCar READ screenCar NOTIFY screenCarChanged)
+    Q_PROPERTY(bool screenCarConnected READ screenCarConnected NOTIFY screenCarChanged)
+    // What that car said about its screen: {known, frameWidth, frameHeight,
+    // left, top, right, bottom, panelWidth, panelHeight} (pixels).
+    Q_PROPERTY(QVariantMap screenReport READ screenReport NOTIFY screenReportChanged)
+    // {override, left, top, right, bottom, touch}; touch: 0 automatic,
+    // 1 visible area, 2 touch panel, 3 video frame (TouchMapper::Source).
+    Q_PROPERTY(QVariantMap screenAdjust READ screenAdjust NOTIFY screenAdjustChanged)
+    // The Car screen page is open: outline the visible area and mark taps on
+    // the car screen.
+    Q_PROPERTY(bool screenCalibrating READ screenCalibrating WRITE setScreenCalibrating NOTIFY screenCalibratingChanged)
 public:
     enum Mode { Wireless = 0, Usb = 1, TcpServer = 2 };
     Q_ENUM(Mode)
@@ -112,6 +126,15 @@ public:
     // EV usable battery capacity (kWh), entered by the user; 0 = not set.
     double batteryCapacityKwh() const;
     void setBatteryCapacityKwh(double kwh);
+    QString screenCar() const { return m_screenCar; }
+    bool screenCarConnected() const { return m_screenCarConnected; }
+    QVariantMap screenReport() const;
+    QVariantMap screenAdjust() const;
+    // Saved for screenCar and applied at once to its running session.
+    Q_INVOKABLE void setScreenAdjust(const QVariantMap &adjust);
+    Q_INVOKABLE void resetScreenAdjust();
+    bool screenCalibrating() const;
+    void setScreenCalibrating(bool on);
 
     void setCarQml(const QUrl &url) { m_carQml = url; }
     // PulseAudio source for car media audio ("" = default loopback capture,
@@ -148,6 +171,10 @@ signals:
     void tileUrlChanged();
     void routingUrlChanged();
     void batteryCapacityKwhChanged();
+    void screenCarChanged();
+    void screenReportChanged();
+    void screenAdjustChanged();
+    void screenCalibratingChanged();
 
 public:
     // Durable log line (carfish.log, journal and the in-app log).
@@ -210,6 +237,8 @@ private:
     QTimer m_usbSwitchTimer;
     QPointer<carfish::Transport> m_transport;
     QPointer<carfish::Session> m_session;
+    QString m_screenCar;              // see the screenCar property
+    bool m_screenCarConnected = false;
 
     int m_previewFrames = 0;   // frames seen in preview mode (for throttling)
 };

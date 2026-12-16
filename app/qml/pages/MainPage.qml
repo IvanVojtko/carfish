@@ -77,6 +77,17 @@ Page {
                 onClicked: pageStack.push(Qt.resolvedUrl("PlayerPickerPage.qml"))
             }
 
+            ValueButton {
+                function summary() {
+                    var a = controller.screenAdjust
+                    return a.override || a.touch !== 0 ? qsTr("Adjusted") : qsTr("As the car reports")
+                }
+                label: qsTr("Car screen")
+                value: controller.screenCar === "" ? qsTr("No car yet") : summary()
+                description: qsTr("Fix a car UI that is cut off, or taps that land beside your finger.")
+                onClicked: pageStack.push(Qt.resolvedUrl("CarScreenPage.qml"))
+            }
+
             TextField {
                 width: parent.width
                 enabled: !controller.running
