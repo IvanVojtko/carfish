@@ -16,6 +16,7 @@
 #   OUT       where the stills go          (default ./carfish-shots)
 #   SIZES     names from the table below   (default: all)
 #   LOOKS     night day rhd                (default: night day)
+#   UI_SCALE  the car Settings' size, percent  (default 100)
 #
 # The stills show a fixed sample position in Helsinki and made-up contacts:
 # the scene switches the map to drive.nmea before it routes anywhere.
@@ -78,7 +79,7 @@ for name in $SIZES; do
         [ "$look" = day ] && night=false
         [ "$look" = rhd ] && rhd=true
         tag=$name-$look
-        echo "{ \"tag\": \"$tag\", \"night\": $night, \"rhd\": $rhd, \"settle\": 2600, \"plan\": [\"$(echo "$PLAN" | sed 's/,/","/g')\"] }" > "$STAGE/shots.json"
+        echo "{ \"tag\": \"$tag\", \"night\": $night, \"rhd\": $rhd, \"uiScale\": ${UI_SCALE:-100}, \"settle\": 2600, \"plan\": [\"$(echo "$PLAN" | sed 's/,/","/g')\"] }" > "$STAGE/shots.json"
         dev 'rm -rf ~/carfish-uishots; mkdir -p ~/carfish-uishots ~/carfish-shots; rm -f ~/carfish-shots/'"$tag"'-*.png'
         scp -q $OPTS -P "$SSH_PORT" "$STAGE"/* "$SSH_HOST":carfish-uishots/
         dev "export XDG_RUNTIME_DIR=/run/user/100000 WAYLAND_DISPLAY=/run/display/wayland-0 QT_QPA_PLATFORM=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/100000/dbus/user_bus_socket

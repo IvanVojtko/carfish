@@ -274,6 +274,15 @@ void CarScreen::setRightHandDrive(bool on)
     emit rightHandDriveChanged();
 }
 
+void CarScreen::setUiScale(int percent)
+{
+    percent = qBound(70, percent, 150);
+    if (m_uiScale == percent)
+        return;
+    m_uiScale = percent;
+    emit uiScaleChanged();
+}
+
 void CarScreen::setSpeedTolerance(int kmh)
 {
     kmh = qBound(0, kmh, 30);

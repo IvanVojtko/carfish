@@ -83,6 +83,28 @@ CarPane {
                 width: flick.colW
                 readonly property real margin: Theme.horizontalPageMargin
 
+                // The size of everything on the car screen, against what the
+                // car's own density gives. Applied when the finger lifts:
+                // the slider is part of what changes size.
+                SectionHeader { text: "Size" }
+                CarSlider {
+                    id: sizeSlider
+                    objectName: "uiScale"
+                    width: parent.width
+                    leftMargin: lightsCol.margin + Theme.paddingLarge
+                    rightMargin: lightsCol.margin + Theme.paddingLarge
+                    minimumValue: 80; maximumValue: 130; stepSize: 5
+                    valueText: Math.round(value) + "%"
+                    label: "Text and buttons on this screen"
+                    property bool following: false
+                    readonly property int shown: pane.ok && carScreen.uiScale !== undefined ? carScreen.uiScale : 100
+                    function follow() { following = true; value = shown; following = false }
+                    onShownChanged: if (!pressed) follow()
+                    Component.onCompleted: follow()
+                    onPressedChanged: if (!pressed && pane.ok && Math.round(value) !== shown)
+                                          carScreen.uiScale = Math.round(value)
+                }
+
                 // Some countries enforce limits with a tolerance: how far
                 // over a posted limit the speed may go before it turns red.
                 SectionHeader { text: "Speed limit" }

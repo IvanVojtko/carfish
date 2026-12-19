@@ -18,6 +18,7 @@ Item {
     property bool previewTest: false
 
     property var plan: []          // state names, in order
+    property int uiScale: 100      // the car Settings' size, for the stills
     property string tag: ""        // file name prefix, e.g. "wide-night"
     property int step: -1
     property bool gpsReady: false
@@ -152,6 +153,7 @@ Item {
             try { cfg = JSON.parse(xhr.responseText) } catch (e) { log("no shots.json: " + e) }
             scene.plan = cfg.plan || [ "drive" ]
             scene.tag = cfg.tag || "shot"
+            scene.uiScale = cfg.uiScale || 100
             main.themeOverride = cfg.night === false ? 0 : 1
             carScreen.rightHandDrive = cfg.rhd === true
             settle.interval = cfg.settle || 2500
@@ -183,6 +185,7 @@ Item {
             carScreen.addRecentPlace("Hakaniemi Market Hall, Hämeentie 1, Helsinki", 60.1790, 24.9510)
             carScreen.setEnergy(72, 209, true, false)
             carScreen.speedTolerance = 5
+            carScreen.uiScale = scene.uiScale
             waitFix.start()
         }
     }
@@ -202,6 +205,7 @@ Item {
     function next() {
         scene.step++
         if (scene.step >= scene.plan.length) {
+            carScreen.uiScale = 100
             carScreen.rightHandDrive = false   // not left mirrored for the next run
             log("DONE"); return
         }
@@ -238,6 +242,10 @@ Item {
           ok: function() { return carScreen.themeMode === "auto" } },
         { name: "slider: brightness", act: function() { tapItem("brightness", 0.3, 0.45) },
           ok: function() { return lights.brightness > 5 && lights.brightness < 50 } },
+        { name: "slider: size", act: function() { tapItem("uiScale", 0.75, 0.45) },
+          ok: function() { return carScreen.uiScale >= 110 && carScreen.uiScale <= 125 } },
+        { name: "size: back to 100", act: function() { carScreen.uiScale = 100 },
+          ok: function() { return carScreen.uiScale === 100 } },
         { name: "slider: speed tolerance", act: function() { tapItem("speedTolerance", 0.5, 0.45) },
           ok: function() { return carScreen.speedTolerance >= 8 && carScreen.speedTolerance <= 12 } },
         { name: "switch: lights off", act: function() { tapItem("lightsOn", 0.2, 0.3) },

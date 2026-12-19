@@ -180,6 +180,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("rightHandDrive"), m_screen->rightHandDrive());
         m_settings.sync();
     });
+    m_screen->setUiScale(m_settings.value(QStringLiteral("uiScale"), 100).toInt());
+    connect(m_screen, &CarScreen::uiScaleChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("uiScale"), m_screen->uiScale());
+        m_settings.sync();
+    });
     m_screen->setSpeedTolerance(m_settings.value(QStringLiteral("speedTolerance"), 0).toInt());
     connect(m_screen, &CarScreen::speedToleranceChanged, this, [this] {
         m_settings.setValue(QStringLiteral("speedTolerance"), m_screen->speedTolerance());

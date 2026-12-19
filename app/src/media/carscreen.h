@@ -41,6 +41,10 @@ class CarScreen : public QObject
     // QML sizes itself from it, so text and touch targets come out the same
     // physical size on every car.
     Q_PROPERTY(int density READ density NOTIFY densityChanged)
+    // The user's own size for the car UI, in percent of what the density
+    // gives (car Settings screen, persisted by the Controller): for a head
+    // unit whose density makes everything too small or too large.
+    Q_PROPERTY(int uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     // How far over a posted limit (km/h) the speed may go before the car
     // screen marks it: some countries enforce limits with a tolerance. Set on
     // the car's Settings screen, persisted by the Controller.
@@ -115,6 +119,8 @@ public:
     void setThemeMode(const QString &mode);
     bool rightHandDrive() const { return m_rightHandDrive; }
     void setRightHandDrive(bool on);
+    int uiScale() const { return m_uiScale; }
+    void setUiScale(int percent);
     int speedTolerance() const { return m_speedTolerance; }
     void setSpeedTolerance(int kmh);
 
@@ -206,6 +212,7 @@ signals:
     void themeModeChanged();
     void rightHandDriveChanged();
     void speedToleranceChanged();
+    void uiScaleChanged();
     void densityChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
@@ -244,6 +251,7 @@ private:
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
     int m_speedTolerance = 0;
+    int m_uiScale = 100;
     int m_density = 0;
     QString m_trafficKey;
     bool m_trafficEnabled = true;

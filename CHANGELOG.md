@@ -44,6 +44,9 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   had a field but nothing to type with), and during a call a keypad button
   opens the dial pad for menus and voicemail.
 
+- **Size.** *Size* in the car's Settings makes everything on the car screen
+  smaller or larger (80 to 130 %), for a car whose screen comes out too
+  small or too large for your eyes. A small screen has little room to grow.
 - **Speed tolerance.** *Speed limit* in the car's Settings sets how far over
   a posted limit (0 to 20 km/h) the speed may go before the chip turns red,
   for countries that enforce limits with a tolerance. It starts at none.

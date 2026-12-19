@@ -73,10 +73,15 @@ Rectangle {
     // Either way the short edge stays between 560 and 1300 Theme pixels: the
     // layout needs the first, and no density claim gets to shrink the UI
     // beyond the second.
+    //
+    // On top of that comes the user's own size (car Settings), which may go
+    // past the second bound but not the first.
+    readonly property real sizeFactor: root.hasCar && carScreen.uiScale !== undefined ? carScreen.uiScale / 100 : 1
     readonly property real carScale: {
         var s = root.density > 0 ? root.density / 160 * 0.75
                                  : (root.unit <= 720 ? root.unit : 720 + (root.unit - 720) * 0.5) / 640
         s = Math.max(root.unit / 1300, Math.min(root.unit / 560, s))
+        s = Math.min(root.unit / 560, s * root.sizeFactor)
         return Math.max(0.2, s / Theme.pixelRatio)
     }
     // The screen in Theme units: what `ui` and everything in it is laid out in.
