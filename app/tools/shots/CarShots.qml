@@ -122,6 +122,31 @@ Item {
         }
     }
     QtObject {
+        id: sampleApps
+        function launch(id) {}
+        property var apps: [
+            { id: "browser", name: "Browser", android: false, icon: "icon-launcher-browser" },
+            { id: "calculator", name: "Calculator", android: false, icon: "icon-launcher-calculator" },
+            { id: "calendar", name: "Calendar", android: false, icon: "icon-launcher-calendar" },
+            { id: "camera", name: "Camera", android: false, icon: "icon-launcher-camera" },
+            { id: "clock", name: "Clock", android: false, icon: "icon-launcher-clock" },
+            { id: "documents", name: "Documents", android: false, icon: "icon-launcher-office" },
+            { id: "email", name: "Email", android: false, icon: "icon-launcher-email" },
+            { id: "gallery", name: "Gallery", android: false, icon: "icon-launcher-gallery" },
+            { id: "maps", name: "Maps", android: false, icon: "icon-launcher-map" },
+            { id: "media", name: "Media", android: false, icon: "icon-launcher-mediaplayer" },
+            { id: "messages", name: "Messages", android: false, icon: "icon-launcher-messaging" },
+            { id: "notes", name: "Notes", android: false, icon: "icon-launcher-notes" },
+            { id: "people", name: "People", android: false, icon: "icon-launcher-people" },
+            { id: "phone", name: "Phone", android: false, icon: "icon-launcher-phone" },
+            { id: "podcasts", name: "Podcasts", android: true, icon: "" },
+            { id: "radio", name: "Radio", android: true, icon: "" },
+            { id: "settings", name: "Settings", android: false, icon: "icon-launcher-settings" },
+            { id: "store", name: "Store", android: false, icon: "icon-launcher-store" },
+            { id: "weather", name: "Weather", android: false, icon: "icon-launcher-weather" }
+        ]
+    }
+    QtObject {
         id: lights
         property bool found: true
         property string name: "LEDCAR-01"
@@ -140,6 +165,7 @@ Item {
         mediaSrc: player
         phoneSrc: phoneBook
         ledsSrc: lights
+        appsSrc: sampleApps
     }
 
     // ------------------------------------------------------------- the walk
@@ -350,6 +376,7 @@ Item {
         main.chargerMode = false; main.pickPlace = ""
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
+        scene.restoreStep()
         if (st === "drive") { main.openApp("media"); startRoute() }
         else if (st === "nav" || st === "speeding" || st === "roundabout") { main.openApp("maps"); startRoute() }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
@@ -395,6 +422,7 @@ Item {
             var rs = scene.map._steps
             if (rs && rs.length) {
                 var cur = rs[scene.map._curStep]
+                scene.savedStep = { at: scene.map._curStep, lanes: cur.lanes, rb: cur.rb || null, text: cur.text }
                 cur.lanes = []
                 cur.rb = { exit: 3, angle: -90, cw: false }
                 cur.text = "At the roundabout, take the 3rd exit onto Nordenskiöldinkatu"
@@ -432,6 +460,18 @@ Item {
             else if (st === "call-keypad") pane.dtmfPad = true
         }
     }
+    // The route step the roundabout still borrowed, as the router gave it.
+    property var savedStep: null
+    function restoreStep() {
+        var sv = scene.savedStep
+        scene.savedStep = null
+        if (!sv || !scene.map || !scene.map._steps || sv.at >= scene.map._steps.length) return
+        var st = scene.map._steps[sv.at]
+        st.lanes = sv.lanes; st.rb = sv.rb; st.text = sv.text
+        scene.map.nextRoundabout = sv.rb
+        scene.map.nextInstruction = sv.text
+    }
+
     // An item on screen by its objectName (hidden panes are skipped: the
     // phone and the search pane each have a keyboard).
     function find(item, name) {

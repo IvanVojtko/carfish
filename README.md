@@ -73,7 +73,8 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
   glass cards, a now-playing panel, an app launcher and a dialer; reflows
   landscape/portrait; the car's day/night mode picks the light or dark colour
   scheme; left- or right-hand drive; touch-sized controls on small (800×480)
-  screens.
+  screens. Its design reference, with a still of every screen, is the static
+  page in [`docs/car-ui/`](docs/car-ui/).
 - **Now playing on the car's own screens** — track, artist, cover art and play
   state go to the instrument cluster and other displays when the car supports it.
 
@@ -307,7 +308,8 @@ stats every 10 s, the car's USB events and, if Carfish crashes, a backtrace.
   and a fixed sample position, once per screen size, day and night, and
   fetches one PNG per state. Its scene (`CarShots.qml`) can also tap the UI
   the way the car's touch screen does (`taps` in the plan) and reports what
-  reacted.
+  reacted. `app/tools/shots/designpage.py` turns a folder of those stills
+  into the design page in `docs/car-ui/`.
 - `carfish --headless --mode mirrorlink-local` with carfish-lib's
   `tools/fake_ml_hu.py --url http://127.0.0.1:8080/description.xml` — a
   scripted MirrorLink car; saves what the car would show as a PNG.
