@@ -1521,6 +1521,7 @@ void Controller::startPreview(const QSize &size, int fps)
         return;
     }
     m_previewFrames = 0;
+    m_screen->setPreviewTools(true); // carScreen.snapshot() / tap() for test scenes
     // Preview stills of the Entertainment pane need a "parked" car.
     if (qEnvironmentVariableIsSet("CARFISH_PREVIEW_PARKED"))
         m_screen->setDrivingStatus(0);

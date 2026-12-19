@@ -1,0 +1,290 @@
+import QtQuick 2.6
+import Sailfish.Silica 1.0
+
+// Destination search: the query line, saved places or results, and the
+// on-screen keyboard (usable while moving, so a passenger can enter a
+// destination). Also lists EV charging stations (car.chargerMode) and picks
+// the Home / Work places (car.pickPlace).
+CarPane {
+    id: pane
+    headerVisible: false
+
+    readonly property var map: pane.car ? pane.car.navMap : null
+    readonly property real queryH: Theme.itemSizeSmall + Theme.paddingMedium
+    readonly property real rowH: Theme.itemSizeSmall + Theme.paddingSmall
+    // The keyboard stays tucked away while the saved-places list is showing
+    // (so the whole list fits); tapping the query line brings it up.
+    property bool kbForced: false
+    readonly property bool kbShown: !pane.car.chargerMode
+                                    && (kbForced || pane.car.searchText.length > 0 || pane.car.pickPlace !== ""
+                                        || !pane.car.havePlaces)
+    onVisibleChanged: if (!visible) kbForced = false
+
+    // debounce live geocoding as the user types
+    Timer {
+        id: searchDebounce; interval: 450
+        onTriggered: if (pane.map) pane.map.search(pane.car.searchText)
+    }
+    function typeChar(c) { pane.car.searchText += c; searchDebounce.restart() }
+    function backspace() { pane.car.searchText = pane.car.searchText.slice(0, -1); searchDebounce.restart() }
+    function runSearch() { searchDebounce.stop(); if (pane.map) pane.map.search(pane.car.searchText) }
+
+    // --- query line + cancel ---
+    Item {
+        id: queryRow
+        width: parent.width; height: pane.queryH
+        BackgroundItem {
+            objectName: "searchQuery"
+            anchors { left: parent.left; right: cancelBtn.left; rightMargin: Theme.paddingLarge }
+            height: parent.height
+            _screenMargin: 0
+            enabled: !pane.car.chargerMode
+            onClicked: pane.kbForced = true
+            Icon {
+                id: queryIcon
+                x: Theme.horizontalPageMargin
+                anchors.verticalCenter: parent.verticalCenter
+                width: Theme.iconSizeMedium * 0.8; height: width
+                source: "image://theme/" + (pane.car.chargerMode ? "icon-m-charging" : "icon-m-search")
+                highlighted: true
+            }
+            Label {
+                id: queryText
+                anchors { left: queryIcon.right; leftMargin: Theme.paddingMedium
+                          verticalCenter: parent.verticalCenter }
+                width: Math.min(implicitWidth, parent.width - x - Theme.paddingLarge)
+                // a long query keeps its end (where the typing is) in view
+                horizontalAlignment: implicitWidth > width ? Text.AlignRight : Text.AlignLeft
+                truncationMode: TruncationMode.Fade
+                readonly property bool typed: pane.car.searchText.length > 0 || pane.car.chargerMode
+                color: typed ? palette.primaryColor : palette.secondaryColor
+                font.pixelSize: Theme.fontSizeLarge
+                font.family: Theme.fontFamilyHeading
+                text: pane.car.chargerMode ? "Charging stations nearby"
+                      : pane.car.searchText.length ? pane.car.searchText
+                      : pane.car.pickPlace === "home" ? "Search for your home address"
+                      : pane.car.pickPlace === "work" ? "Search for your work address"
+                      : pane.kbShown ? "Type a destination" : "Tap to type a destination"
+            }
+            // the text cursor, while the keyboard is up
+            Rectangle {
+                visible: pane.kbShown
+                x: pane.car.searchText.length ? queryText.x + queryText.width + Theme.paddingSmall / 2
+                                              : queryText.x - Theme.paddingSmall
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(2, Math.round(Theme.paddingSmall / 2)); height: Theme.fontSizeLarge
+                color: pane.car.hl
+            }
+        }
+        Button {
+            id: cancelBtn
+            objectName: "searchCancel"
+            anchors { right: parent.right; rightMargin: Theme.horizontalPageMargin
+                      verticalCenter: parent.verticalCenter }
+            preferredWidth: Theme.buttonWidthExtraSmall
+            text: "Cancel"
+            onClicked: {
+                pane.car.searchText = ""
+                if (pane.car.pickPlace) pane.car.pickPlace = ""   // back to the places list
+                else if (pane.car.chargerMode) pane.car.chargerMode = false
+                else pane.car.searching = false
+            }
+        }
+        // the field's underline
+        Rectangle {
+            x: Theme.horizontalPageMargin; width: parent.width - x * 2
+            y: parent.height - height
+            height: Math.max(1, Math.round(Theme.pixelRatio * 1.5))
+            color: Theme.rgba(pane.car.pal.highlightColor, Theme.opacityLow)
+        }
+    }
+
+    // One row of either list: an icon, a title over a detail line, and a
+    // trailing note (the distance).
+    Component {
+        id: placeRow
+        BackgroundItem {
+            id: row
+            property string iconSource: ""
+            property bool iconHighlighted: false
+            property string title: ""
+            property string sub: ""
+            property string note: ""
+            property bool strong: true      // false: the title in the secondary colour
+            width: parent ? parent.width : 0
+            height: pane.rowH
+            _screenMargin: 0
+            Icon {
+                id: rowIcon
+                visible: row.iconSource !== ""
+                x: Theme.horizontalPageMargin
+                anchors.verticalCenter: parent.verticalCenter
+                width: Theme.iconSizeSmallPlus; height: width
+                source: row.iconSource
+                highlighted: row.iconHighlighted || row.highlighted
+                color: palette.secondaryColor
+            }
+            Column {
+                anchors { left: parent.left; right: noteLabel.left; verticalCenter: parent.verticalCenter
+                          leftMargin: Theme.horizontalPageMargin + Theme.iconSizeSmallPlus + Theme.paddingLarge
+                          rightMargin: Theme.paddingLarge }
+                Label {
+                    width: parent.width
+                    truncationMode: TruncationMode.Fade
+                    color: row.highlighted ? palette.highlightColor
+                                           : (row.strong ? palette.primaryColor : palette.secondaryColor)
+                    text: row.title
+                }
+                Label {
+                    width: parent.width
+                    visible: text.length > 0
+                    truncationMode: TruncationMode.Fade
+                    color: row.highlighted ? palette.secondaryHighlightColor : palette.secondaryColor
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    text: row.sub
+                }
+            }
+            Label {
+                id: noteLabel
+                anchors { right: parent.right; rightMargin: Theme.horizontalPageMargin
+                          verticalCenter: parent.verticalCenter }
+                color: palette.secondaryColor
+                font.pixelSize: Theme.fontSizeSmall
+                text: row.note
+            }
+        }
+    }
+
+    // --- saved places (shown until the user types): Home, Work, recents ---
+    SilicaListView {
+        id: placesList
+        visible: pane.car.havePlaces && pane.car.searchText.length < 2 && !pane.car.pickPlace && !pane.car.chargerMode
+        anchors { left: parent.left; right: parent.right; top: queryRow.bottom
+                  bottom: pane.kbShown ? keyboard.top : parent.bottom }
+        clip: true
+        model: {
+            if (!pane.car.havePlaces) return []
+            var pl = carScreen.places, out = []
+            out.push({ kind: "home", icon: "icon-m-home", title: "Home", place: pl.home || null })
+            out.push({ kind: "work", icon: "icon-m-company", title: "Work", place: pl.work || null })
+            if (carScreen.evElectric)
+                out.push({ kind: "chargers", icon: "icon-m-charging", title: "Charging stations nearby", place: null })
+            var rec = carScreen.recentPlaces || []
+            for (var i = 0; i < rec.length; i++)
+                out.push({ kind: "recent", icon: "icon-m-history", index: i, place: rec[i],
+                           title: pane.car.splitLabel(rec[i].label).title })
+            return out
+        }
+        delegate: Loader {
+            width: placesList.width
+            sourceComponent: placeRow
+            readonly property bool saved: modelData.place !== null
+            onLoaded: {
+                item.iconSource = "image://theme/" + modelData.icon
+                item.iconHighlighted = modelData.kind !== "recent"
+                item.title = modelData.title
+                item.strong = modelData.kind === "recent" || modelData.kind === "chargers" || saved
+                item.sub = modelData.kind === "recent" ? pane.car.splitLabel(modelData.place.label).sub
+                         : modelData.kind === "chargers" ? "From OpenStreetMap, within 25 km"
+                         : (saved ? modelData.place.label : "Tap to set")
+                item.clicked.connect(function() {
+                    if (modelData.kind === "chargers") pane.car.openChargers()
+                    else if (saved) pane.car.goToPlace(modelData.place, modelData.kind === "recent")
+                    else pane.car.pickPlace = modelData.kind     // Home/Work not set yet: pick it
+                })
+                // Hold: change Home/Work, or forget a recent destination.
+                item.pressAndHold.connect(function() {
+                    if (modelData.kind === "chargers") return
+                    if (modelData.kind === "recent") carScreen.removeRecentPlace(modelData.index)
+                    else pane.car.pickPlace = modelData.kind
+                })
+            }
+        }
+        VerticalScrollDecorator {}
+    }
+
+    // --- results ---
+    SilicaListView {
+        id: results
+        visible: !placesList.visible
+        anchors { left: parent.left; right: parent.right; top: queryRow.bottom
+                  bottom: pane.kbShown ? keyboard.top : parent.bottom }
+        clip: true
+        model: {
+            if (!pane.map) return null
+            if (pane.car.chargerMode) return pane.map.chargerModel
+            var saved = pane.car.savedMatches(pane.car.searchText)
+            // Drop online hits that are one of the saved places shown above.
+            var online = pane.map.geocodeModel.filter(function(r) {
+                for (var i = 0; i < saved.length; i++)
+                    if (saved[i].address.text === r.address.text
+                            || saved[i].coordinate.distanceTo(r.coordinate) < 60) return false
+                return true
+            })
+            return saved.concat(online)
+        }
+        delegate: Loader {
+            width: results.width
+            sourceComponent: placeRow
+            onLoaded: {
+                // Saved places (Home/Work/recent) carry their icon, as in the places list.
+                var kind = modelData._kind
+                item.iconSource = "image://theme/" + (kind === "home" ? "icon-m-home"
+                                  : kind === "work" ? "icon-m-company"
+                                  : kind === "recent" ? "icon-m-history"
+                                  : pane.car.chargerMode ? "icon-m-charging" : "icon-m-location")
+                item.iconHighlighted = kind === "home" || kind === "work"
+                item.title = modelData.title || modelData.address.text
+                // "street, town" for places; power/points/operator for chargers.
+                item.sub = modelData.sub || ""
+                // Distance from here (results are sorted nearest-first).
+                item.note = (pane.map && modelData._dist !== undefined) ? pane.map._fmtDist(modelData._dist) : ""
+                item.clicked.connect(function() {
+                    var c = modelData.coordinate, label = modelData.address.text
+                    if (pane.car.pickPlace && pane.car.havePlaces) {
+                        // Choosing Home/Work: save it and go back to the places list.
+                        carScreen.setPlace(pane.car.pickPlace, label, c.latitude, c.longitude)
+                        pane.car.pickPlace = ""; pane.car.searchText = ""
+                        return
+                    }
+                    if (modelData._kind) {   // a saved place listed above the online hits
+                        pane.car.goToPlace(modelData._place, modelData._kind === "recent")
+                        return
+                    }
+                    // A charger picked during a trip becomes a stop: the
+                    // original destination is offered again after it.
+                    if (pane.map) {
+                        if (pane.car.chargerMode && pane.car.navigating) pane.map.navigateVia(c, label)
+                        else pane.map.navigateTo(c, label)
+                    }
+                    if (pane.car.havePlaces && !pane.car.chargerMode)
+                        carScreen.addRecentPlace(label, c.latitude, c.longitude)
+                    pane.car.searching = false; pane.car.searchText = ""
+                })
+            }
+        }
+        InfoLabel {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: results.count === 0 && (pane.car.chargerMode || pane.car.searchText.length >= 2)
+            font.pixelSize: Theme.fontSizeLarge
+            text: pane.car.chargerMode
+                  ? ((pane.map && pane.map.chargerSearching) ? "Looking for chargers…"
+                                                               : "No chargers found within 25 km")
+                  : (pane.map && pane.map.searching) ? "Searching…" : "No results"
+        }
+        VerticalScrollDecorator {}
+    }
+
+    // --- on-screen keyboard ---
+    CarKeyboard {
+        id: keyboard
+        car: pane.car
+        visible: pane.kbShown
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: Math.round(Math.min(pane.height * 0.5, Theme.itemSizeSmall * 4.4))
+        actionText: "Search"
+        onTyped: pane.typeChar(ch)
+        onBackspace: pane.backspace()
+        onAccepted: pane.runSearch()
+    }
+}

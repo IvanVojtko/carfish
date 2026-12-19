@@ -5,6 +5,7 @@
 #include "navbridge.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QLoggingCategory>
 #include <QMouseEvent>
 #include <QOffscreenSurface>
@@ -406,7 +407,44 @@ void CarScreen::render()
     m_renderControl->render();
     m_context->functions()->glFlush();
     // toImage() returns ARGB32 premultiplied on GLES; the encoder wants RGBA.
-    emit frameReady(m_fbo->toImage().convertToFormat(QImage::Format_RGBA8888));
+    const QImage frame = m_fbo->toImage().convertToFormat(QImage::Format_RGBA8888);
+    if (!m_snapshotName.isEmpty() && --m_snapshotWait <= 0) {
+        const QString dir = QDir::homePath() + QStringLiteral("/carfish-shots");
+        QDir().mkpath(dir);
+        const QString path = dir + QLatin1Char('/') + m_snapshotName + QStringLiteral(".png");
+        const bool ok = frame.save(path, "PNG");
+        emit logMessage(QStringLiteral("snapshot %1 %2").arg(path, ok ? QStringLiteral("saved") : QStringLiteral("FAILED")));
+        const QString name = m_snapshotName;
+        m_snapshotName.clear();
+        emit snapshotSaved(name);
+    }
+    emit frameReady(frame);
+}
+
+void CarScreen::snapshot(const QString &name)
+{
+    if (!m_previewTools)
+        return;
+    // A file name only: letters, digits, '-', '_' and '.'.
+    QString clean;
+    for (const QChar c : name)
+        if (c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_') || c == QLatin1Char('.'))
+            clean += c;
+    while (clean.startsWith(QLatin1Char('.')))
+        clean.remove(0, 1);
+    if (clean.isEmpty())
+        return;
+    m_snapshotName = clean;
+    m_snapshotWait = 2; // let the scene's last change reach the screen
+}
+
+void CarScreen::tap(qreal x, qreal y)
+{
+    if (!m_previewTools)
+        return;
+    const QPointF pos(x, y);
+    touch(Press, pos);
+    QTimer::singleShot(120, this, [this, pos] { touch(Release, pos); });
 }
 
 void CarScreen::touch(TouchAction action, const QPointF &pos)

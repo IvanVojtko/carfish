@@ -123,7 +123,7 @@ Needs `python3-opencv`, `ffmpeg`/`ffplay`, `protoc` + `python-protobuf`.
 |---|---|
 | AAP framing, TLS server, version/auth/discovery, channel open, ping, byebye | working against fake HU (host + SFOS emulator) |
 | Video: offscreen QML → H.264 Constrained Baseline → SETUP/CONFIG/focus/START/CODEC_CONFIG/DATA/ACK | **working on real phone** — bundled openh264 (static, Constrained Baseline L3.1), verified encoding 800x480@30 and decoding clean (day + night) |
-| Car UI: split-screen dashboard (nav rail + map + now-playing + status bar), landscape/portrait reflow, night mode | working against fake HU (host, both orientations) |
+| Car UI: Silica dashboard (nav rail + map under glass cards + now-playing panel + panes), landscape/portrait reflow, day/night colour scheme | stills and scripted taps in the SDK emulator (`tools/shots/carshots.sh`); needs Sailfish Silica, so not the desktop build |
 | Touch → QML, night mode / driving status sensors | working against fake HU |
 | Microphone (car mic → phone, opened on the voice button) | working against fake HU; records to `~/carfish-mic.wav`, `pcm()` signal seam for a future voice/telephony consumer |
 | Steering-wheel / hardware buttons (media, d-pad, voice, call) | working against fake HU; mapped to voice (mic) / MPRIS media / nav-key signals |

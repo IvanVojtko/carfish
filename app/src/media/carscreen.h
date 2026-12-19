@@ -169,6 +169,13 @@ public:
     // Set a property on the car QML root (e.g. "playing"); no-op if not running.
     void setCarProperty(const QString &name, const QVariant &value);
 
+    // Preview only (no car): a test scene saves the frame after next as
+    // ~/carfish-shots/<name>.png, and taps the UI where a finger would
+    // (frame pixels). Both do nothing in a session with a car.
+    void setPreviewTools(bool on) { m_previewTools = on; }
+    Q_INVOKABLE void snapshot(const QString &name);
+    Q_INVOKABLE void tap(qreal x, qreal y);
+
     // Let the car QML write a line to the device's durable log (carScreen.log),
     // so diagnostics from the map/UI survive next to the session log.
     Q_INVOKABLE void log(const QString &line) { emit logMessage(line); }
@@ -196,6 +203,7 @@ signals:
     void energyChanged();
     void parkedChanged();
     void logMessage(const QString &line);
+    void snapshotSaved(const QString &name); // preview only: the still is on disk
 
 private:
     void render();
@@ -210,6 +218,9 @@ private:
     QQmlComponent *m_component = nullptr;
     QQuickItem *m_root = nullptr;
     bool m_calibrating = false;
+    bool m_previewTools = false;
+    QString m_snapshotName;                // the still to save, "" = none
+    int m_snapshotWait = 0;                // frames to let pass before it
     QRect m_visible;                       // the visible area, in frame pixels
     QQmlComponent *m_overlayComponent = nullptr;
     QQuickItem *m_overlay = nullptr;       // calibration marks, above m_root

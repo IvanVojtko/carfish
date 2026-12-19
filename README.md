@@ -68,10 +68,12 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
 - **Microphone** — receives the car's microphone channel (for voice/telephony).
 - **Touch & buttons** — car touch events map onto the UI; steering-wheel / media
   keys drive playback and voice.
-- **Car dashboard** (`app/carqml/`) — split-screen like Android Auto: a
-  navigation rail, a map pane, a now-playing pane, an app grid and a dialer;
-  reflows landscape/portrait; day/night themed; left- or right-hand drive;
-  touch-sized controls on small (800×480) screens.
+- **Car dashboard** (`app/carqml/`) — built from Sailfish Silica components,
+  in the colours of the phone's ambience: a navigation rail, the map under
+  glass cards, a now-playing panel, an app launcher and a dialer; reflows
+  landscape/portrait; the car's day/night mode picks the light or dark colour
+  scheme; left- or right-hand drive; touch-sized controls on small (800×480)
+  screens.
 - **Now playing on the car's own screens** — track, artist, cover art and play
   state go to the instrument cluster and other displays when the car supports it.
 
@@ -252,6 +254,10 @@ mkdir -p build-aarch64 && cd build-aarch64
 cmake -S app -B build-host -DDESKTOP_BUILD=ON && make -C build-host -j
 ```
 
+The car UI itself needs Sailfish Silica, so the desktop binary cannot show it:
+give it a plain QtQuick scene with `--car-qml`, and look at the real UI on a
+phone or in the SDK's emulator (see *Test without a car*).
+
 The build needs [carfish-lib](https://github.com/IvanVojtko/carfish-lib). CMake
 looks for it as the git submodule `app/external/carfish-lib`
 (`git submodule update --init`), then as a checkout next to this repository
@@ -296,6 +302,12 @@ stats every 10 s, the car's USB events and, if Carfish crashes, a backtrace.
   sends touch on click/drag, and plays the media audio; presets mimic real cars
   (resolution, margins, touch space).
 - `carfish --headless --preview` — snapshot the UI to a PNG on the desk.
+- `app/tools/shots/carshots.sh` — stills of every car screen from a real
+  build: runs the preview on the SDK's emulator (or a phone) with sample data
+  and a fixed sample position, once per screen size, day and night, and
+  fetches one PNG per state. Its scene (`CarShots.qml`) can also tap the UI
+  the way the car's touch screen does (`taps` in the plan) and reports what
+  reacted.
 - `carfish --headless --mode mirrorlink-local` with carfish-lib's
   `tools/fake_ml_hu.py --url http://127.0.0.1:8080/description.xml` — a
   scripted MirrorLink car; saves what the car would show as a PNG.

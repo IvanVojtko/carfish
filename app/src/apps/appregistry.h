@@ -33,7 +33,9 @@ public:
     const Entry *find(const QString &id) const;
     QString name(const QString &id) const;
 
-    // {id, name, android, categories} per app, sorted by name, for the QML picker.
+    // {id, name, android, icon, categories} per app, sorted by name, for the QML
+    // picker and the car's Apps screen. icon is the .desktop Icon value: a theme
+    // icon name or an absolute path.
     QVariantList toVariantList() const;
 
     // Launch the app detached; returns false if unknown or it failed to spawn.

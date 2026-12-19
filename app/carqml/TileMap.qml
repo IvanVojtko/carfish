@@ -82,6 +82,13 @@ Item {
     }
     readonly property int tileSize: 256
     property bool night: (typeof carScreen !== "undefined" && carScreen) ? carScreen.nightMode : false
+    // The route line and the car marker: CarMain passes the ambience's highlight
+    // colour (and its own blue when that would read as a traffic colour).
+    property color routeColor: "#1fb4e0"
+    property color routeCasingColor: night ? "#0b3b4a" : "white"
+    property color markerColor: routeColor
+    property color markerEdgeColor: "white"
+    property string fontFamily: ""
     // Radius of the rounded corners the embedding pane cuts off the map, so
     // what sits in a corner (the attribution) can keep clear of the cut.
     property real cornerRadius: 0
@@ -1855,6 +1862,8 @@ Item {
         scale: f
         property real k: tm._originX + tm._originY + tm._routeCoords.length + tm._routeRev + side
         onKChanged: if (visible) requestPaint()
+        property color tint: tm.routeColor
+        onTintChanged: if (visible) requestPaint()
         onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             var ctx = getContext("2d"); ctx.reset()
@@ -1868,9 +1877,9 @@ Item {
                 ctx.stroke()
             }
             ctx.lineJoin = "round"; ctx.lineCap = "round"
-            ctx.strokeStyle = tm.night ? "#0b3b4a" : "white"
+            ctx.strokeStyle = tm.routeCasingColor
             ctx.lineWidth = Math.max(9, tm._u * 0.028) / f; trace(0, c.length - 1)
-            ctx.strokeStyle = "#1fb4e0"; ctx.lineWidth = Math.max(6, tm._u * 0.019) / f; trace(0, c.length - 1)
+            ctx.strokeStyle = tm.routeColor; ctx.lineWidth = Math.max(6, tm._u * 0.019) / f; trace(0, c.length - 1)
             for (var j = 0; j < jams.length; j++) {
                 var a = Math.max(0, jams[j].a), b = Math.min(c.length - 1, jams[j].b)
                 if (b <= a) continue
@@ -1890,6 +1899,8 @@ Item {
         visible: tm.navigating && tm._routeCoords.length > 1
         property real k: tm._originX + tm._originY + tm._routeCoords.length + tm._routeRev
         onKChanged: requestPaint()
+        property color tint: tm.routeColor
+        onTintChanged: requestPaint()
         onVisibleChanged: requestPaint()
         function _trace(ctx) {
             ctx.beginPath()
@@ -1903,9 +1914,9 @@ Item {
             var ctx = getContext("2d"); ctx.reset()
             if (!tm.navigating || tm._routeCoords.length < 2) return
             ctx.lineJoin = "round"; ctx.lineCap = "round"
-            ctx.strokeStyle = tm.night ? "#0b3b4a" : "white"
+            ctx.strokeStyle = tm.routeCasingColor
             ctx.lineWidth = Math.max(9, tm._u * 0.028); _trace(ctx); ctx.stroke()
-            ctx.strokeStyle = "#1fb4e0"; ctx.lineWidth = Math.max(6, tm._u * 0.019); _trace(ctx); ctx.stroke()
+            ctx.strokeStyle = tm.routeColor; ctx.lineWidth = Math.max(6, tm._u * 0.019); _trace(ctx); ctx.stroke()
             // The slow stretches, in the traffic colours: the line would
             // otherwise hide the traffic layer's own.
             var c = tm._routeCoords, jams = tm._jams
@@ -1952,6 +1963,8 @@ Item {
             Canvas {
                 id: arrow
                 anchors.fill: parent
+                property color tint: tm.markerColor
+                onTintChanged: requestPaint()
                 onWidthChanged: requestPaint()
                 onHeightChanged: requestPaint()
                 onPaint: {
@@ -1963,11 +1976,11 @@ Item {
                     ctx.lineTo(cx, h * 0.68);          // notch
                     ctx.lineTo(w * 0.18, h * 0.92);    // left wing
                     ctx.closePath();
-                    ctx.fillStyle = "#1fb4e0";
+                    ctx.fillStyle = tm.markerColor;
                     ctx.fill();
                     ctx.lineWidth = Math.max(2, w * 0.07);
                     ctx.lineJoin = "round";
-                    ctx.strokeStyle = "white";
+                    ctx.strokeStyle = tm.markerEdgeColor;
                     ctx.stroke();
                 }
             }
@@ -1977,7 +1990,7 @@ Item {
             anchors.centerIn: parent
             visible: !marker.hasHeading
             width: parent.width * 0.6; height: width; radius: width / 2
-            color: "#1fb4e0"; border.color: "white"; border.width: Math.max(2, width * 0.14)
+            color: tm.markerColor; border.color: tm.markerEdgeColor; border.width: Math.max(2, width * 0.14)
         }
     }
     } // mapContent (rotates with the map)
@@ -2035,8 +2048,9 @@ Item {
             id: credit; anchors.centerIn: parent
             text: tm.attribution
             color: tm.night ? "#cfe0f0" : "#334"
-            font.pixelSize: Math.max(10, tm.height * 0.022)
+            font.pixelSize: Math.max(10, tm._u * 0.022)
         }
+        Binding { target: credit; property: "font.family"; value: tm.fontFamily; when: tm.fontFamily !== "" }
     }
 
     PositionSource {

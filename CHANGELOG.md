@@ -4,6 +4,43 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### Changes
+- **The car screen is now a Sailfish screen.** The whole car UI is rebuilt
+  from Sailfish Silica components and takes its colours from the phone's
+  ambience, in place of the Android Auto look. What you do where is unchanged.
+  - The navigation rail is a panel docked at the driver's edge (along the
+    bottom on an upright screen) with Sailfish icons; the open app is lit in
+    the ambience colour.
+  - Over the map sit glass cards: the turn (distance in the ambience colour,
+    lanes above it), the trip (time left, distance, arrival, battery) and the
+    round map buttons. The route line and the car's arrow take the ambience
+    colour too; with live traffic switched on the route stays blue when the
+    ambience colour is one of the traffic colours.
+  - A faster route on offer shows a bar that runs down until the offer goes
+    away.
+  - Now playing is a panel docked beside the map, with the position and
+    length of the track.
+  - Phone, Apps, Settings, Entertainment, the destination search and the
+    play queue are Sailfish pages: page headers, lists that light up under
+    the finger, switches, sliders and Sailfish's own dial pad. Apps shows
+    each app's icon.
+  - The car's day / night mode picks Sailfish's light or dark colour scheme.
+  - Sizes follow Sailfish's own, scaled as a whole to the car's screen, so
+    text and touch targets keep their proportions on any screen.
+- **Phone, on the car screen.** The contact search now has a keyboard (it
+  had a field but nothing to type with), and during a call a keypad button
+  opens the dial pad for menus and voicemail.
+
+### For developers
+- `app/tools/shots/carshots.sh` makes stills of every car screen from a real
+  build in the SDK's emulator (or on a phone), with sample data and a fixed
+  sample position, for several screen sizes, day and night. Its test scene
+  can also tap through the UI the way the car's touch screen does.
+- The car UI needs Sailfish Silica, so the desktop build no longer shows it
+  (`run_sim.sh`, `carfish-preview`): use the emulator.
+
 ## 0.7.0 (2026-12-19)
 
 ### New features
