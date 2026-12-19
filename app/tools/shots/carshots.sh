@@ -19,8 +19,8 @@
 #
 # The stills show a fixed sample position in Helsinki and made-up contacts:
 # the scene switches the map to drive.nmea before it routes anywhere.
-# It writes sample saved places (Home, Work, recent destinations) into the
-# device's Carfish settings, replacing what is there. Fine on the emulator;
+# It writes sample saved places (Home, Work, recent destinations) and a speed
+# tolerance into the device's Carfish settings, replacing what is there. Fine on the emulator;
 # for a phone in use set ALLOW_DEVICE=1 to say you accept that.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -31,7 +31,7 @@ SSH_KEY=${SSH_KEY:-$HOME/SailfishOS/vmshare/ssh/private_keys/sdk}
 OUT=${OUT:-$PWD/carfish-shots}
 SIZES=${SIZES:-wide hd small ford tall fullhd}
 LOOKS=${LOOKS:-night day}
-ALL=drive,nav,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
+ALL=drive,nav,speeding,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
 PLAN=${1:-$ALL}
 
 size_of() {

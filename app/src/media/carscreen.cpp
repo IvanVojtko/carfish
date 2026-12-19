@@ -268,6 +268,15 @@ void CarScreen::setRightHandDrive(bool on)
     emit rightHandDriveChanged();
 }
 
+void CarScreen::setSpeedTolerance(int kmh)
+{
+    kmh = qBound(0, kmh, 30);
+    if (m_speedTolerance == kmh)
+        return;
+    m_speedTolerance = kmh;
+    emit speedToleranceChanged();
+}
+
 void CarScreen::setTrafficKey(const QString &key)
 {
     if (m_trafficKey == key)

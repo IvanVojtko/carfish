@@ -219,60 +219,82 @@ Item {
     }
 
     // ------------------------------------------------------------- speed
-    // current speed (bottom, far side): a round badge with the live GPS
-    // speed. Hidden until we have a valid fix.
+    // The speed chip (bottom, far side): the posted limit as a road sign and
+    // the live GPS speed beside it, on one glass chip. Hidden until there is
+    // a valid fix; without a known limit it holds the speed alone.
     Rectangle {
-        id: speedBadge
+        id: speedChip
         visible: chrome.map !== null && chrome.map.speedKmh >= 0
-        width: Theme.itemSizeMedium * 0.9; height: width; radius: width / 2
+        readonly property bool hasLimit: chrome.map !== null && chrome.map.speedLimit > 0
+        // A country default for the road type (no limit tagged on the road):
+        // likely right, but not a posted sign.
+        readonly property bool inferred: chrome.map !== null && chrome.map.speedLimitInferred
+        // How far over the limit counts as speeding (car Settings screen).
+        readonly property int tolerance: chrome.car && chrome.car.hasCar && carScreen.speedTolerance !== undefined
+                                         ? carScreen.speedTolerance : 0
+        // Over the posted limit (plus the tolerance): the chip turns red.
+        readonly property bool speeding: hasLimit && !inferred
+                                         && chrome.map.speedKmh > chrome.map.speedLimit + tolerance
+        readonly property real inset: Theme.paddingSmall
+        height: Math.round(Theme.itemSizeMedium * 0.9)
+        width: inset + (hasLimit ? limitSign.width + Theme.paddingMedium : Theme.paddingMedium)
+               + speedText.width + Theme.paddingLarge
+        radius: Theme.paddingLarge
         x: chrome.mirrored ? chrome.gap : chrome.width - width - chrome.gap
         y: chrome.height - height - chrome.gap - Theme.paddingLarge // clear of the map credit
-        // Over the posted limit: the badge turns red.
-        readonly property bool speeding: chrome.map !== null && chrome.map.speedLimit > 0
-                                         && !chrome.map.speedLimitInferred
-                                         && chrome.map.speedKmh > chrome.map.speedLimit
         color: speeding ? chrome.car.danger : chrome.car.glass
         border.width: chrome.car ? chrome.car.edgeW : 0
         border.color: speeding || !chrome.car ? "transparent" : chrome.car.glassEdge
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: parent.height * 0.12
-            text: chrome.map ? chrome.map.speedKmh : 0
-            color: speedBadge.speeding ? "white" : palette.primaryColor
-            font.pixelSize: Theme.fontSizeLarge
-        }
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: parent.height * 0.62
-            text: "km/h"
-            color: speedBadge.speeding ? "white" : palette.secondaryColor
-            font.pixelSize: Theme.fontSizeTiny
-        }
-    }
 
-    // posted speed limit (beside the speed): a European-style round sign,
-    // white with a red ring, in every ambience. Hidden when the road's limit
-    // is unknown.
-    Rectangle {
-        id: limitSign
-        visible: speedBadge.visible && chrome.map.speedLimit > 0
-        width: Math.round(speedBadge.width * 0.88); height: width; radius: width / 2
-        x: chrome.mirrored ? speedBadge.x + speedBadge.width + Theme.paddingMedium
-                           : speedBadge.x - width - Theme.paddingMedium
-        y: speedBadge.y + (speedBadge.height - height) / 2
-        // A country default for the road type (no limit tagged on it) gets a
-        // thinner, paler ring: likely right, but not a posted sign.
-        readonly property bool inferred: chrome.map !== null && chrome.map.speedLimitInferred
-        color: "white"
-        opacity: inferred ? 0.85 : 1
-        border.width: Math.round(width * (inferred ? 0.07 : 0.12))
-        border.color: inferred ? "#e8908a" : chrome.car.danger
-        Text {
-            anchors.centerIn: parent
-            text: chrome.map ? chrome.map.speedLimit : ""
-            color: limitSign.inferred ? "#555" : "#111"
-            font.family: Theme.fontFamilyHeading; font.bold: true
-            font.pixelSize: Math.round(limitSign.width * (text.length > 2 ? 0.36 : 0.44))
+        // A European-style round sign, white with a red ring, in every
+        // ambience; the white rim keeps it whole on the red chip.
+        Rectangle {
+            id: limitSign
+            visible: speedChip.hasLimit
+            x: speedChip.inset
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.height - speedChip.inset * 2; height: width; radius: width / 2
+            color: "white"
+            // An inferred limit gets a thinner, paler ring.
+            opacity: speedChip.inferred ? 0.85 : 1
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: Math.max(1, Math.round(parent.width * 0.03))
+                radius: width / 2
+                color: "white"
+                border.width: Math.round(width * (speedChip.inferred ? 0.07 : 0.13))
+                border.color: speedChip.inferred ? "#e8908a" : chrome.car.danger
+            }
+            Text {
+                anchors.centerIn: parent
+                text: chrome.map ? chrome.map.speedLimit : ""
+                color: speedChip.inferred ? "#555" : "#111"
+                font.family: Theme.fontFamilyHeading; font.bold: true
+                font.pixelSize: Math.round(limitSign.width * (text.length > 2 ? 0.36 : 0.44))
+            }
+        }
+        Item {
+            id: speedText
+            // Wide enough for three digits, so the chip keeps its size.
+            width: Math.max(Theme.itemSizeExtraSmall, speedNumber.implicitWidth)
+            height: parent.height
+            x: speedChip.inset + (speedChip.hasLimit ? limitSign.width + Theme.paddingMedium : Theme.paddingMedium)
+            Label {
+                id: speedNumber
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.08)
+                text: chrome.map ? chrome.map.speedKmh : 0
+                color: speedChip.speeding ? "white" : palette.primaryColor
+                font.pixelSize: Theme.fontSizeLarge
+                font.family: Theme.fontFamilyHeading; font.bold: true
+            }
+            Label {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.6)
+                text: "km/h"
+                color: speedChip.speeding ? "white" : palette.secondaryColor
+                font.pixelSize: Theme.fontSizeExtraSmall
+            }
         }
     }
 
@@ -406,7 +428,7 @@ Item {
         visible: chrome.nav
         x: chrome.cardX(width)
         y: chrome.height - height - chrome.bottomGap
-        width: Math.min(chrome.cardMaxW - (speedBadge.visible ? speedBadge.width * 2 + chrome.gap : 0),
+        width: Math.min(chrome.cardMaxW - (speedChip.visible ? speedChip.width + chrome.gap : 0),
                         Math.max(tripBtns.width + Theme.paddingMedium * 2,
                                  tripInfo.width + Theme.paddingLarge * 2))
         height: tripInfo.height + tripBtns.height + Theme.paddingMedium * 2

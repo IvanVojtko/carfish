@@ -33,9 +33,9 @@ CarPane {
         anchors.fill: parent
         contentHeight: flow.height + Theme.paddingLarge
         clip: true
-        // Wide screens: general settings left, Ambient lights right, so
-        // nothing needs scrolling; narrow ones stack them.
-        readonly property bool twoCols: pane.haveLights && width > Theme.itemSizeHuge * 5
+        // Wide screens: the layout and the look left, speed and the ambient
+        // lights right; narrow ones stack them.
+        readonly property bool twoCols: width > Theme.itemSizeHuge * 5
         readonly property real colW: twoCols ? Math.floor(width / 2) : width
 
         Flow {
@@ -80,13 +80,34 @@ CarPane {
 
             Column {
                 id: lightsCol
-                visible: pane.haveLights
                 width: flick.colW
                 readonly property real margin: Theme.horizontalPageMargin
 
-                SectionHeader { text: "Ambient lights" }
+                // Some countries enforce limits with a tolerance: how far
+                // over a posted limit the speed may go before it turns red.
+                SectionHeader { text: "Speed limit" }
+                Slider {
+                    id: toleranceSlider
+                    objectName: "speedTolerance"
+                    width: parent.width
+                    leftMargin: lightsCol.margin + Theme.paddingLarge
+                    rightMargin: lightsCol.margin + Theme.paddingLarge
+                    minimumValue: 0; maximumValue: 20; stepSize: 1
+                    valueText: Math.round(value) > 0 ? "+" + Math.round(value) + " km/h" : "None"
+                    label: "Tolerance before the speed turns red"
+                    property bool following: false
+                    readonly property int shown: pane.ok && carScreen.speedTolerance !== undefined
+                                                 ? carScreen.speedTolerance : 0
+                    function follow() { following = true; value = shown; following = false }
+                    onShownChanged: if (!pressed) follow()
+                    Component.onCompleted: follow()
+                    onValueChanged: if (!following && pane.ok) carScreen.speedTolerance = Math.round(value)
+                }
+
+                SectionHeader { text: "Ambient lights"; visible: pane.haveLights }
                 TextSwitch {
                     objectName: "lightsOn"
+                    visible: pane.haveLights
                     automaticCheck: false
                     checked: pane.haveLights && pane.lights.on
                     text: "Lights on"
@@ -97,6 +118,7 @@ CarPane {
                 }
                 // preset colours: Silica's colour grid, in one row
                 Item {
+                    visible: pane.haveLights
                     width: parent.width
                     height: swatches.height + Theme.paddingMedium
                     ColorPicker {
@@ -127,6 +149,7 @@ CarPane {
                 }
                 // any hue: drag along the rainbow
                 Item {
+                    visible: pane.haveLights
                     width: parent.width
                     height: hueSlider.height
                     Item {   // the rainbow, behind the slider's groove
@@ -172,6 +195,7 @@ CarPane {
                 }
                 Slider {
                     id: brightSlider
+                    visible: pane.haveLights
                     objectName: "brightness"
                     width: parent.width
                     leftMargin: lightsCol.margin + Theme.paddingLarge

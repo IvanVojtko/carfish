@@ -20,6 +20,9 @@ page. Built and tested for Sailfish OS 5.1.0.11.
     ambience colour is one of the traffic colours.
   - A faster route on offer shows a bar that runs down until the offer goes
     away.
+  - The posted limit and your speed share one chip at the map's corner: the
+    limit as a road sign, the speed beside it. Over the limit the chip turns
+    red.
   - Now playing is a panel docked beside the map, with the position and
     length of the track.
   - Phone, Apps, Settings, Entertainment, the destination search and the
@@ -32,6 +35,14 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **Phone, on the car screen.** The contact search now has a keyboard (it
   had a field but nothing to type with), and during a call a keypad button
   opens the dial pad for menus and voicemail.
+
+- **Speed tolerance.** *Speed limit* in the car's Settings sets how far over
+  a posted limit (0 to 20 km/h) the speed may go before the chip turns red,
+  for countries that enforce limits with a tolerance. It starts at none.
+
+### Fixes
+- The system bus rejected Carfish's policy file for the car's WiFi (a
+  malformed comment in it), so the permission it grants was never applied.
 
 ### For developers
 - `app/tools/shots/carshots.sh` makes stills of every car screen from a real

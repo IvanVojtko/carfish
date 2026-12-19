@@ -36,6 +36,10 @@ class CarScreen : public QObject
     // Right-hand drive: the car UI mirrors (nav rail and map controls on the
     // right, the driver's side). Set on the car's Settings screen.
     Q_PROPERTY(bool rightHandDrive READ rightHandDrive WRITE setRightHandDrive NOTIFY rightHandDriveChanged)
+    // How far over a posted limit (km/h) the speed may go before the car
+    // screen marks it: some countries enforce limits with a tolerance. Set on
+    // the car's Settings screen, persisted by the Controller.
+    Q_PROPERTY(int speedTolerance READ speedTolerance WRITE setSpeedTolerance NOTIFY speedToleranceChanged)
     // Live traffic overlay (TomTom). The key is user-supplied (phone settings);
     // the toggle is flipped from a button on the car map and persisted by the
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
@@ -104,6 +108,8 @@ public:
     void setThemeMode(const QString &mode);
     bool rightHandDrive() const { return m_rightHandDrive; }
     void setRightHandDrive(bool on);
+    int speedTolerance() const { return m_speedTolerance; }
+    void setSpeedTolerance(int kmh);
 
     QString trafficKey() const { return m_trafficKey; }
     void setTrafficKey(const QString &key);
@@ -192,6 +198,7 @@ signals:
     void nightModeChanged();
     void themeModeChanged();
     void rightHandDriveChanged();
+    void speedToleranceChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void tileUrlChanged();
@@ -228,6 +235,7 @@ private:
     bool m_nightMode = false;        // sensor value
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
+    int m_speedTolerance = 0;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
     TileSource m_tiles;

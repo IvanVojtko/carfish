@@ -179,6 +179,7 @@ Item {
             carScreen.addRecentPlace("Kamppi Center, Urho Kekkosen katu 1, Helsinki", 60.1690, 24.9320)
             carScreen.addRecentPlace("Hakaniemi Market Hall, Hämeentie 1, Helsinki", 60.1790, 24.9510)
             carScreen.setEnergy(72, 209, true, false)
+            carScreen.speedTolerance = 5
             waitFix.start()
         }
     }
@@ -234,6 +235,8 @@ Item {
           ok: function() { return carScreen.themeMode === "auto" } },
         { name: "slider: brightness", act: function() { tapItem("brightness", 0.3, 0.45) },
           ok: function() { return lights.brightness > 5 && lights.brightness < 50 } },
+        { name: "slider: speed tolerance", act: function() { tapItem("speedTolerance", 0.5, 0.45) },
+          ok: function() { return carScreen.speedTolerance >= 8 && carScreen.speedTolerance <= 12 } },
         { name: "switch: lights off", act: function() { tapItem("lightsOn", 0.2, 0.3) },
           ok: function() { return lights.on === false } },
         { name: "rail: phone", act: function() { tapItem("rail-phone") },
@@ -279,6 +282,7 @@ Item {
                 stop()
                 scene.log("taps: " + (scene.tapSteps.length - scene.tapFails) + " of " + scene.tapSteps.length + " passed")
                 player.playing = true; lights.on = true; lights.brightness = 60
+                carScreen.speedTolerance = 5
                 advance.restart()
                 return
             }
@@ -317,7 +321,7 @@ Item {
         onSnapshotSaved: advance.restart()
     }
 
-    function wantsRoute(st) { return st === "drive" || st === "nav" || st === "nav-plain" }
+    function wantsRoute(st) { return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" }
 
     function startRoute() {
         if (main.navigating) return
@@ -332,7 +336,7 @@ Item {
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
         if (st === "drive") { main.openApp("media"); startRoute() }
-        else if (st === "nav") { main.openApp("maps"); startRoute() }
+        else if (st === "nav" || st === "speeding") { main.openApp("maps"); startRoute() }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
         else if (st === "map") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
         else if (st === "split") { if (main.navigating) scene.map.clearRoute(); main.openApp("media") }
@@ -369,6 +373,13 @@ Item {
             scene.map.nextLanes = steps && steps.length ? steps[scene.map._curStep].lanes : []
             scene.map.fasterRoute = { saveS: 240, inM: 800, until: Date.now() + 45000, route: null }
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
+        } else if (st === "speeding") {
+            // 47 km/h where 40 is posted, 5 km/h tolerated: over
+            scene.map.fasterRoute = null
+            scene.map.speedLimit = 40; scene.map.speedLimitInferred = false
+        } else if (st === "map" || st === "split" || st === "nomedia") {
+            // no posted limit known: the chip holds the speed alone
+            scene.map.speedLimit = -1
         } else if (st === "drive" || st === "nav-plain") {
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
         }
