@@ -1513,7 +1513,7 @@ void Controller::stop()
     endSession(tr("stopped"));
 }
 
-void Controller::startPreview(const QSize &size, int fps)
+void Controller::startPreview(const QSize &size, int fps, int density)
 {
     // Render the car UI headlessly and save frames to a PNG so the projected
     // screen can be checked on the desk (no head unit required). Handy for
@@ -1521,7 +1521,7 @@ void Controller::startPreview(const QSize &size, int fps)
     QString error;
     connect(m_screen, &CarScreen::frameReady, this, &Controller::savePreviewFrame,
             Qt::UniqueConnection);
-    if (!m_screen->start(m_carQml, size, fps, &error)) {
+    if (!m_screen->start(m_carQml, size, fps, &error, QRect(), QMargins(), density)) {
         appendLog(tr("preview failed: %1").arg(error));
         return;
     }

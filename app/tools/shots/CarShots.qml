@@ -37,6 +37,8 @@ Item {
         property double position: 84
         property double duration: 222
         property double progress: position / duration
+        property bool canSeek: true
+        function seek(s) { position = s }
         property bool hasTrackList: true
         property bool hasQueue: true
         property var queue: [
@@ -65,6 +67,7 @@ Item {
         property double position: 0
         property double duration: 0
         property double progress: 0
+        property bool canSeek: false
         property bool hasTrackList: false
     }
     QtObject {
@@ -261,6 +264,8 @@ Item {
           ok: function() { return !main.searching } },
         { name: "bar: back to split", act: function() { tapItem("nowPlaying", 0.4) },
           ok: function() { return !main.mapExpanded } },
+        { name: "slider: seek", act: function() { player.position = 84; tapItem("seek", 0.75) },
+          ok: function() { return player.position > 150 && player.position < 185 } },
         { name: "play / pause", act: function() { player.playing = true; tapItem("playPause") },
           ok: function() { return player.playing === false } },
         { name: "rail: apps", act: function() { tapItem("rail-apps") },
@@ -281,7 +286,7 @@ Item {
             if (scene.tapAt >= scene.tapSteps.length) {
                 stop()
                 scene.log("taps: " + (scene.tapSteps.length - scene.tapFails) + " of " + scene.tapSteps.length + " passed")
-                player.playing = true; lights.on = true; lights.brightness = 60
+                player.playing = true; player.position = 84; lights.on = true; lights.brightness = 60
                 carScreen.speedTolerance = 5
                 advance.restart()
                 return
@@ -321,7 +326,9 @@ Item {
         onSnapshotSaved: advance.restart()
     }
 
-    function wantsRoute(st) { return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" }
+    function wantsRoute(st) {
+        return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" || st === "roundabout"
+    }
 
     function startRoute() {
         if (main.navigating) return
@@ -336,7 +343,7 @@ Item {
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
         if (st === "drive") { main.openApp("media"); startRoute() }
-        else if (st === "nav" || st === "speeding") { main.openApp("maps"); startRoute() }
+        else if (st === "nav" || st === "speeding" || st === "roundabout") { main.openApp("maps"); startRoute() }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
         else if (st === "map") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
         else if (st === "split") { if (main.navigating) scene.map.clearRoute(); main.openApp("media") }
@@ -373,6 +380,31 @@ Item {
             scene.map.nextLanes = steps && steps.length ? steps[scene.map._curStep].lanes : []
             scene.map.fasterRoute = { saveS: 240, inM: 800, until: Date.now() + 45000, route: null }
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
+        } else if (st === "roundabout") {
+            // the next maneuver as a roundabout, third exit, leaving to the left
+            scene.map.fasterRoute = null
+            scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
+            var rs = scene.map._steps
+            if (rs && rs.length) {
+                var cur = rs[scene.map._curStep]
+                cur.lanes = []
+                cur.rb = { exit: 3, angle: -90, cw: false }
+                cur.text = "At the roundabout, take the 3rd exit onto Nordenskiöldinkatu"
+                scene.map.nextLanes = []
+                scene.map.nextRoundabout = cur.rb
+                scene.map.nextInstruction = cur.text
+            }
+            // and the parser itself, on a made-up OSRM answer: in from the
+            // south (bearing 0), out to the east (bearing 90) = 90 to the right
+            var parsed = scene.map._parseOsrm({ distance: 500, duration: 60,
+                geometry: { coordinates: [[24.93, 60.17], [24.93, 60.171], [24.931, 60.1712], [24.933, 60.1712]] },
+                legs: [ { steps: [
+                    { name: "A", distance: 100, duration: 10, maneuver: { type: "depart", location: [24.93, 60.17], bearing_before: 0, bearing_after: 0 } },
+                    { name: "B", distance: 60, duration: 10, driving_side: "right",
+                      maneuver: { type: "roundabout", exit: 1, modifier: "right", location: [24.93, 60.171], bearing_before: 0, bearing_after: 45 } },
+                    { name: "B", distance: 200, duration: 20, maneuver: { type: "exit roundabout", exit: 1, location: [24.931, 60.1712], bearing_before: 120, bearing_after: 90 } },
+                    { name: "B", distance: 0, duration: 0, maneuver: { type: "arrive", location: [24.933, 60.1712], bearing_before: 90, bearing_after: 0 } } ] } ] })
+            log("roundabout parse: " + JSON.stringify(parsed.steps.map(function(s) { return s.rb || null })))
         } else if (st === "speeding") {
             // 47 km/h where 40 is posted, 5 km/h tolerated: over
             scene.map.fasterRoute = null

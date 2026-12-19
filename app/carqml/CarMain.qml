@@ -54,13 +54,31 @@ Rectangle {
     // failed dependency tracking (the value was computed once and never
     // updated, leaving every pane zero-sized). Keep the prefix.
     readonly property real unit: Math.min(width, height)
-    // Car pixels per Theme pixel. The short edge of the car's screen shows as
-    // much as a 640 pixel edge does at pixel ratio 1: text and touch targets
-    // come out a little larger than on the phone, for a screen at arm's
-    // length. Past 720 car pixels the UI grows at half the rate, so a large
-    // screen gets more room rather than only bigger controls.
-    readonly property real carScale: Math.max(0.2,
-        (root.unit <= 720 ? root.unit : 720 + (root.unit - 720) * 0.5) / (640 * Theme.pixelRatio))
+    // The density (dpi) the head unit reported for its screen; 0 = unknown.
+    readonly property int density: root.hasCar && carScreen.density !== undefined ? carScreen.density : 0
+    // Car pixels per Theme pixel.
+    //
+    // With a density: 0.75 car dp (1/160 inch at that density) per Theme pixel
+    // at pixel ratio 1, so text and touch targets have the same physical size
+    // in every car, a little larger than on the phone for a screen at arm's
+    // length. A head unit picks its density for exactly this: the same panel
+    // offered as 1920x1080 at 185 dpi and as 1280x720 at 123 gets the same
+    // layout. (0.75 makes the standard pairs, 480 pixels at 160 dpi and 720
+    // at 240, come out with a short edge of 640 Theme pixels.)
+    //
+    // Without one (MirrorLink, a preview): the short edge shows as much as a
+    // 640 pixel edge does at pixel ratio 1, growing at half the rate past 720
+    // car pixels.
+    //
+    // Either way the short edge stays between 560 and 1300 Theme pixels: the
+    // layout needs the first, and no density claim gets to shrink the UI
+    // beyond the second.
+    readonly property real carScale: {
+        var s = root.density > 0 ? root.density / 160 * 0.75
+                                 : (root.unit <= 720 ? root.unit : 720 + (root.unit - 720) * 0.5) / 640
+        s = Math.max(root.unit / 1300, Math.min(root.unit / 560, s))
+        return Math.max(0.2, s / Theme.pixelRatio)
+    }
     // The screen in Theme units: what `ui` and everything in it is laid out in.
     readonly property real uiW: width / root.carScale
     readonly property real uiH: height / root.carScale

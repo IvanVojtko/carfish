@@ -63,6 +63,41 @@ Item {
         ctx.closePath(); ctx.fill()
     }
 
+    // A roundabout (TileMap.nextRoundabout) into a w x h icon: the way in from
+    // the bottom, the part of the ring that is driven and the exit's arrow in
+    // `col`, the rest of the ring in `dim`. The exit's number goes in the
+    // middle (a Label over the canvas).
+    function drawRoundabout(ctx, w, h, rb, col, dim) {
+        var deg = Math.PI / 180
+        var cx = w / 2, cy = h * 0.46, r = Math.min(w, h) * 0.27
+        var lw = Math.max(2, w * 0.1)
+        // Where the exit leaves, clockwise from straight ahead. Going back
+        // the way one came leaves just before the way in is reached again.
+        var th = rb.angle
+        if (Math.abs(th) > 150) th = rb.cw ? 150 : -150
+        ctx.lineCap = "round"; ctx.lineJoin = "round"
+        ctx.strokeStyle = dim; ctx.lineWidth = lw * 0.55
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.stroke()
+        ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw
+        // the way in, then round the ring: anticlockwise in right-hand
+        // traffic (by the right side first), clockwise in left-hand traffic
+        ctx.beginPath(); ctx.moveTo(cx, h * 0.98); ctx.lineTo(cx, cy + r); ctx.stroke()
+        ctx.beginPath()
+        if (rb.cw) ctx.arc(cx, cy, r, 90 * deg, (th - 90 + 360) * deg, false)
+        else ctx.arc(cx, cy, r, 90 * deg, (th - 90) * deg, true)
+        ctx.stroke()
+        // out of the ring, with the arrow head
+        var sx = Math.sin(th * deg), sy = -Math.cos(th * deg), hd = w * 0.2
+        var tip = r + Math.min(w / 2 - r, h * 0.46 - r) * 0.98
+        ctx.beginPath(); ctx.moveTo(cx + sx * r, cy + sy * r)
+        ctx.lineTo(cx + sx * (tip - hd * 0.7), cy + sy * (tip - hd * 0.7)); ctx.stroke()
+        var ax = cx + sx * tip, ay = cy + sy * tip, ang = Math.atan2(sy, sx)
+        ctx.beginPath(); ctx.moveTo(ax, ay)
+        ctx.lineTo(ax - Math.cos(ang - 0.6) * hd, ay - Math.sin(ang - 0.6) * hd)
+        ctx.lineTo(ax - Math.cos(ang + 0.6) * hd, ay - Math.sin(ang + 0.6) * hd)
+        ctx.closePath(); ctx.fill()
+    }
+
     // QtLocation RouteManeuver.Direction -> the arrow shapes of drawLaneArrow.
     function directionShape(dir) {
         // 0 none, 1 forward, 2 bear right, 3 light right, 4 right, 5 hard right,
@@ -385,20 +420,36 @@ Item {
             id: turnArrow
             x: Theme.paddingLarge
             y: turnCard.laneH + (turnCard.baseH - height) / 2
-            width: Math.round(Theme.iconSizeLarge * 0.72); height: Math.round(Theme.iconSizeLarge * 0.86)
+            // A roundabout is drawn as one, with the exit to take.
+            readonly property var roundabout: chrome.map && chrome.map.nextRoundabout ? chrome.map.nextRoundabout : null
+            width: Math.round(Theme.iconSizeLarge * (roundabout ? 0.94 : 0.72))
+            height: Math.round(Theme.iconSizeLarge * (roundabout ? 0.94 : 0.86))
             Canvas {
                 width: Math.round(parent.width * chrome.k); height: Math.round(parent.height * chrome.k)
                 scale: 1 / chrome.k; transformOrigin: Item.TopLeft
                 renderStrategy: Canvas.Immediate; renderTarget: Canvas.Image; antialiasing: true
                 property int shape: chrome.directionShape(chrome.map ? chrome.map.maneuverDir : 1)
+                property var ring: turnArrow.roundabout
                 property color ink: chrome.car.hl
+                property color faint: Theme.rgba(chrome.car.pal.primaryColor, 0.3)
                 onShapeChanged: requestPaint()
+                onRingChanged: requestPaint()
                 onInkChanged: requestPaint()
+                onFaintChanged: requestPaint()
                 onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
                 onPaint: {
                     var ctx = getContext("2d"); ctx.reset()
-                    chrome.drawLaneArrow(ctx, width, height, shape, ink)
+                    if (ring) chrome.drawRoundabout(ctx, width, height, ring, ink, faint)
+                    else chrome.drawLaneArrow(ctx, width, height, shape, ink)
                 }
+            }
+            Label {   // which exit
+                visible: !!turnArrow.roundabout && turnArrow.roundabout.exit > 0
+                x: Math.round((parent.width - width) / 2)
+                y: Math.round(parent.height * 0.46 - height / 2)
+                font.pixelSize: Theme.fontSizeExtraSmall; font.bold: true
+                text: turnArrow.roundabout ? turnArrow.roundabout.exit : ""
             }
         }
         Column {

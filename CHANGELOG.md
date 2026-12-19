@@ -30,8 +30,16 @@ page. Built and tested for Sailfish OS 5.1.0.11.
     the finger, switches, sliders and Sailfish's own dial pad. Apps shows
     each app's icon.
   - The car's day / night mode picks Sailfish's light or dark colour scheme.
-  - Sizes follow Sailfish's own, scaled as a whole to the car's screen, so
-    text and touch targets keep their proportions on any screen.
+  - Sizes follow Sailfish's own, scaled as a whole to the car's screen from
+    the density the car reports for it: text and touch targets come out the
+    same physical size in every car. A large screen (the Ford's upright one)
+    now shows more instead of showing everything bigger, and a car that
+    offers the same screen at two resolutions gets the same layout at both.
+    MirrorLink, where the car reports no such density, goes by the pixels.
+  - A roundabout shows as one on the turn card: the ring, the way round it
+    and out, and the number of the exit to take.
+  - With a music player that can seek, the progress line is a slider: drag
+    it and playback jumps there when you let go.
 - **Phone, on the car screen.** The contact search now has a keyboard (it
   had a field but nothing to type with), and during a call a keypad button
   opens the dial pad for menus and voicemail.

@@ -23,7 +23,7 @@ CarVideoStream::CarVideoStream(CarScreen *screen, const QUrl &carQml, QObject *p
 bool CarVideoStream::start(const carfish::VideoFormat &format, QString *error)
 {
     return m_screen->start(m_carQml, format.size, format.fps, error, format.contentRect,
-                           format.contentInsets)
+                           format.contentInsets, format.density)
         && m_encoder->start(format.size, format.fps, format.bitrateKbps, error);
 }
 

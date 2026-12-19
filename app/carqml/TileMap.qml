@@ -349,6 +349,11 @@ Item {
     property string nextInstruction: ""      // e.g. "Turn right onto Main St"
     property string nextDistance: ""         // e.g. "300 m"
     property int maneuverDir: 0              // QtLocation RouteManeuver.Direction-style
+    // The next maneuver when it is a roundabout, else null: {exit: which exit
+    // to take (0 = unknown), angle: where it leaves, in degrees against the
+    // way in (0 straight on, 90 to the right, -90 to the left, 180 back),
+    // cw: traffic goes round clockwise (left-hand traffic)}.
+    property var nextRoundabout: null
     // Lanes at the next maneuver (from OSRM): [[{shape, hl}, ...], ...], one
     // entry per lane, left to right; hl = this arrow is on the route. shape:
     // 0 none, 1 straight, 2/3 slight left/right, 4/5 left/right, 6/7 sharp
@@ -756,7 +761,7 @@ Item {
                          lon: n.point.longitude, lat: n.point.latitude,
                          dist: Math.max(0, (next || 0) - (n.routeOffsetInMeters || 0)),
                          t: n.travelTimeInSeconds || 0, idx: n.pointIndex || 0,
-                         navType: _ttNavType(n), exit: n.roundaboutExitNumber || 0,
+                         navType: _ttNavType(n), exit: n.roundaboutExitNumber || 0, rb: _ttRoundabout(n),
                          road: n.street || (n.roadNumbers && n.roadNumbers.length ? n.roadNumbers[0] : ""),
                          lanes: _ttLanes(lanes, n) })
         }
@@ -767,6 +772,16 @@ Item {
     function _ttSide(n) {   // -1 left, 1 right, for the maneuvers that only say "exit" or "ramp"
         var a = n.turnAngleInDecimalDegrees || 0
         return a < 0 ? -1 : (a > 0 ? 1 : (n.drivingSide === "LEFT" ? -1 : 1))
+    }
+    // TomTom roundabout instruction -> nextRoundabout's shape (null for the rest).
+    function _ttRoundabout(n) {
+        var base = ({ "ROUNDABOUT_CROSS": 0, "ROUNDABOUT_RIGHT": 90,
+                      "ROUNDABOUT_LEFT": -90, "ROUNDABOUT_BACK": 180 })[n.maneuver]
+        if (base === undefined) return null
+        var a = n.turnAngleInDecimalDegrees
+        return { exit: n.roundaboutExitNumber || 0,
+                 angle: Math.round(typeof a === "number" && a !== 0 ? a : base),
+                 cw: n.drivingSide === "LEFT" }
     }
     // TomTom maneuver -> the turn card's arrow (see _dirOf).
     function _ttDir(n) {
@@ -1071,7 +1086,7 @@ Item {
                     steps.push({ text: _stepText(st), label: "", dir: _dirOf(st.maneuver),
                                  lon: lon, lat: lat, dist: st.distance, t: t, idx: at,
                                  // for the instrument cluster (NavBridge.setUpcoming)
-                                 navType: _navTypeOf(st), exit: st.maneuver.exit || 0,
+                                 navType: _navTypeOf(st), exit: st.maneuver.exit || 0, rb: _roundaboutOf(sl, i),
                                  road: st.name || "", lanes: _lanesOf(st) })
                     t += st.duration || 0
                 }
@@ -1135,7 +1150,7 @@ Item {
         trafficDelayS = 0; fasterRoute = null
         summary = ""; nextInstruction = ""; nextDistance = ""; destinationLabel = ""; nextRoad = ""
         maneuverDir = 0; remainingM = 0; remainingS = 0; etaText = ""
-        nextLanes = []
+        nextLanes = []; nextRoundabout = null
         zoom = drivingZoom
         if (typeof navBridge !== "undefined" && navBridge) {
             navBridge.setUpcoming([])
@@ -1165,6 +1180,8 @@ Item {
         nextRoad = s.label || ""
         if (JSON.stringify(nextLanes) !== JSON.stringify(s.lanes || []))
             nextLanes = s.lanes || []
+        if (JSON.stringify(nextRoundabout) !== JSON.stringify(s.rb || null))
+            nextRoundabout = s.rb || null
         var dm = here ? Math.round(here.distanceTo(QtPositioning.coordinate(s.lat, s.lon))) : s.dist
         nextDistance = _fmtDist(dm)
         // Live route-remaining = distance to the next maneuver + the length of
@@ -1245,6 +1262,29 @@ Item {
         case "uturn": return 6
         default: return 1
         }
+    }
+    // OSRM roundabout step -> nextRoundabout's shape (null for other steps).
+    // Where the road leaves the ring comes from the "exit roundabout" step
+    // that follows: its bearing against the bearing the car arrives on.
+    function _roundaboutOf(steps, i) {
+        var st = steps[i], m = st.maneuver || {}
+        if (m.type !== "roundabout" && m.type !== "rotary") return null
+        var angle = null
+        for (var j = i + 1; j < steps.length && j <= i + 2 && angle === null; j++) {
+            var x = steps[j].maneuver || {}
+            if ((x.type === "exit roundabout" || x.type === "exit rotary")
+                    && typeof x.bearing_after === "number" && typeof m.bearing_before === "number") {
+                angle = (x.bearing_after - m.bearing_before) % 360
+                if (angle > 180) angle -= 360
+                if (angle <= -180) angle += 360
+            }
+        }
+        if (angle === null) {
+            var byName = ({ "uturn": 180, "sharp right": 135, "right": 90, "slight right": 45, "straight": 0,
+                            "slight left": -45, "left": -90, "sharp left": -135 })[m.modifier || ""]
+            angle = byName === undefined ? 0 : byName
+        }
+        return { exit: m.exit || 0, angle: Math.round(angle), cw: st.driving_side === "left" }
     }
     // OSRM step -> Android Auto NavigationType (== Car App Library
     // Maneuver.TYPE_*), so the cluster gets the real maneuver: roundabouts with

@@ -63,7 +63,7 @@ CarPane {
                         SectionHeader { text: sec.title }
                         Repeater {
                             model: sec.opts
-                            TextSwitch {
+                            CarSwitch {
                                 objectName: "opt-" + modelData.v
                                 automaticCheck: false
                                 checked: pane.current(sec.key) === modelData.v
@@ -86,7 +86,7 @@ CarPane {
                 // Some countries enforce limits with a tolerance: how far
                 // over a posted limit the speed may go before it turns red.
                 SectionHeader { text: "Speed limit" }
-                Slider {
+                CarSlider {
                     id: toleranceSlider
                     objectName: "speedTolerance"
                     width: parent.width
@@ -105,7 +105,7 @@ CarPane {
                 }
 
                 SectionHeader { text: "Ambient lights"; visible: pane.haveLights }
-                TextSwitch {
+                CarSwitch {
                     objectName: "lightsOn"
                     visible: pane.haveLights
                     automaticCheck: false
@@ -176,7 +176,7 @@ CarPane {
                             }
                         }
                     }
-                    Slider {
+                    CarSlider {
                         id: hueSlider
                         width: parent.width
                         leftMargin: lightsCol.margin + Theme.paddingLarge
@@ -193,7 +193,7 @@ CarPane {
                         onValueChanged: if (!following && pane.haveLights) pane.lights.setColor(Qt.hsla(value, 1, 0.5, 1))
                     }
                 }
-                Slider {
+                CarSlider {
                     id: brightSlider
                     visible: pane.haveLights
                     objectName: "brightness"

@@ -36,6 +36,11 @@ class CarScreen : public QObject
     // Right-hand drive: the car UI mirrors (nav rail and map controls on the
     // right, the driver's side). Set on the car's Settings screen.
     Q_PROPERTY(bool rightHandDrive READ rightHandDrive WRITE setRightHandDrive NOTIFY rightHandDriveChanged)
+    // The head unit's screen density (dpi) as it reported it for the chosen
+    // video mode; 0 = not known (MirrorLink, a preview without one). The car
+    // QML sizes itself from it, so text and touch targets come out the same
+    // physical size on every car.
+    Q_PROPERTY(int density READ density NOTIFY densityChanged)
     // How far over a posted limit (km/h) the speed may go before the car
     // screen marks it: some countries enforce limits with a tolerance. Set on
     // the car's Settings screen, persisted by the Controller.
@@ -96,7 +101,9 @@ public:
     // contentInsets: strips inside it the head unit draws over (its own status
     // bar, rounded corners); the UI is laid out clear of them.
     bool start(const QUrl &qml, const QSize &size, int fps, QString *error,
-               const QRect &contentRect = QRect(), const QMargins &contentInsets = QMargins());
+               const QRect &contentRect = QRect(), const QMargins &contentInsets = QMargins(),
+               int density = 0);
+    int density() const { return m_density; }
     // The head unit changed the layout mid-stream: move the UI, keep everything else.
     void setLayout(const QRect &contentRect, const QMargins &contentInsets);
     void stop();
@@ -199,6 +206,7 @@ signals:
     void themeModeChanged();
     void rightHandDriveChanged();
     void speedToleranceChanged();
+    void densityChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void tileUrlChanged();
@@ -236,6 +244,7 @@ private:
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
     int m_speedTolerance = 0;
+    int m_density = 0;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
     TileSource m_tiles;

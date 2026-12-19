@@ -156,6 +156,7 @@ void MprisController::readState()
     m_album = asString(meta.value(QStringLiteral("xesam:album")));
     m_artUrl = asString(meta.value(QStringLiteral("mpris:artUrl")));
     m_lengthUs = meta.value(QStringLiteral("mpris:length")).toLongLong();
+    m_canSeek = get(QStringLiteral("CanSeek")).toBool();
     const QVariant tid = meta.value(QStringLiteral("mpris:trackid"));
     m_trackId = tid.canConvert<QDBusObjectPath>() ? tid.value<QDBusObjectPath>().path() : tid.toString();
 
@@ -211,6 +212,7 @@ void MprisController::selectPlayer(const QString &service)
         m_playing = false;
         m_title = m_artist = m_album = m_artUrl = m_trackId = QString();
         m_positionUs = m_lengthUs = 0;
+        m_canSeek = false;
         m_posTimer.stop();
         m_stateTimer.stop();
         emit changed();
@@ -419,6 +421,30 @@ void MprisController::refreshQueue()
     m_queue = out;
     qCInfo(lcMpris) << "queue:" << m_queue.size() << "tracks";
     emit queueChanged();
+}
+
+// SetPosition wants the current track's id (so a seek that arrives after the
+// track changed is dropped by the player); a player that gives no usable id
+// gets the relative Seek instead.
+void MprisController::seek(double seconds)
+{
+    if (m_service.isEmpty() || !canSeek())
+        return;
+    const qint64 target = qBound<qint64>(0, qint64(seconds * 1e6), m_lengthUs);
+    QDBusMessage msg;
+    if (m_trackId.startsWith(QLatin1Char('/'))) {
+        msg = QDBusMessage::createMethodCall(m_service, kPath, kPlayerIface, QStringLiteral("SetPosition"));
+        msg << QVariant::fromValue(QDBusObjectPath(m_trackId)) << QVariant::fromValue(qlonglong(target));
+    } else {
+        msg = QDBusMessage::createMethodCall(m_service, kPath, kPlayerIface, QStringLiteral("Seek"));
+        msg << QVariant::fromValue(qlonglong(target - m_positionUs));
+    }
+    QDBusConnection::sessionBus().asyncCall(msg);
+    qCInfo(lcMpris) << msg.member() << target / 1000000 << "s ->" << m_service;
+    // Show it at once; the player's own position follows.
+    m_positionUs = target;
+    emit positionChanged();
+    QTimer::singleShot(600, this, &MprisController::pollPosition);
 }
 
 void MprisController::goToTrack(const QString &id)

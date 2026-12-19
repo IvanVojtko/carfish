@@ -41,9 +41,15 @@ QString CarScreen::appVersion() const
 }
 
 bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *error,
-                      const QRect &contentRect, const QMargins &contentInsets)
+                      const QRect &contentRect, const QMargins &contentInsets, int density)
 {
     stop();
+    // Before the scene is created: it reads this when it lays itself out.
+    density = density > 0 ? qBound(60, density, 640) : 0;
+    if (m_density != density) {
+        m_density = density;
+        emit densityChanged();
+    }
 
     QSurfaceFormat format;
     if (QOpenGLContext::openGLModuleType() == QOpenGLContext::LibGLES)
@@ -98,7 +104,7 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
     setLayout(contentRect, contentInsets);
 
     m_frameTimer.start(1000 / qMax(1, fps));
-    qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps";
+    qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps" << m_density << "dpi";
     return true;
 }
 

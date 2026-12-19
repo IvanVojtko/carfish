@@ -22,6 +22,8 @@ Item {
     readonly property string artSrc: artUrl.indexOf("file:") === 0 || artUrl.indexOf("http") === 0 ? artUrl : ""
     readonly property bool hasArt: artImg.status === Image.Ready
     readonly property bool canQueue: has && !!player.hasTrackList
+    // The player can jump within the track: the progress line is a slider.
+    readonly property bool canSeek: has && !!player.canSeek && player.duration > 0
 
     // column: where the progress line sits, above the times and the buttons
     readonly property real lineY: controls.y - Theme.paddingLarge - times.height - Theme.paddingMedium
@@ -175,22 +177,54 @@ Item {
         height: Theme.paddingLarge
         y: panel.strip ? info.y + info.height : panel.lineY
         Rectangle {
+            visible: !panel.canSeek
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width; height: Math.max(2, Math.round(Theme.paddingSmall / 3)); radius: height / 2
             color: Theme.rgba(panel.car.pal.primaryColor, 0.25)
         }
         Rectangle {
+            visible: !panel.canSeek
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width * panel.progress; height: Math.max(2, Math.round(Theme.paddingSmall / 2)); radius: height / 2
             color: panel.car.hl
         }
         GlassItem {
+            visible: !panel.canSeek
             x: parent.width * panel.progress - width / 2
             anchors.verticalCenter: parent.verticalCenter
             width: Theme.itemSizeExtraSmall; height: width
             radius: 0.14; falloffRadius: 0.17
             color: panel.car.hl
             cache: false
+            pattern: Qt.resolvedUrl("glass-pattern.png")  // see CarSwitch.qml
+        }
+    }
+    // A player that can seek: Silica's slider on the same line. It follows
+    // the playback position, and a drag jumps there when the finger lifts.
+    CarSlider {
+        id: seekSlider
+        objectName: "seek"
+        visible: progressLine.visible && panel.canSeek
+        x: progressLine.x - leftMargin; width: progressLine.width + leftMargin + rightMargin
+        y: Math.round(progressLine.y + (progressLine.height - height) / 2)
+        leftMargin: Theme.paddingMedium; rightMargin: Theme.paddingMedium
+        minimumValue: 0
+        maximumValue: panel.canSeek ? panel.player.duration : 1
+        color: panel.car ? panel.car.hl : Theme.lightPrimaryColor
+        property bool following: false
+        property real dragged: -1
+        readonly property real shown: panel.has ? Math.max(0, Math.min(maximumValue, panel.player.position)) : 0
+        function follow() { following = true; value = shown; following = false }
+        onShownChanged: if (!pressed) follow()
+        onMaximumValueChanged: if (!pressed) follow()
+        Component.onCompleted: follow()
+        onValueChanged: if (!following && pressed) dragged = value
+        onCanceled: dragged = -1
+        onPressedChanged: {
+            if (pressed) { dragged = value; return }
+            // value is final here: the slider settles it before this
+            if (dragged >= 0 && panel.canSeek) panel.player.seek(value)
+            dragged = -1
         }
     }
     // position and length, under the line (column only)
@@ -202,7 +236,9 @@ Item {
         height: visible ? Theme.fontSizeExtraSmall * 1.3 : 0
         Label {
             color: palette.secondaryColor; font.pixelSize: Theme.fontSizeExtraSmall
-            text: panel.has ? panel.fmtTime(panel.player.position) : ""
+            // while the slider is held: where it would jump to
+            text: !panel.has ? "" : panel.fmtTime(seekSlider.pressed && panel.canSeek ? seekSlider.value
+                                                                                     : panel.player.position)
         }
         Label {
             anchors.right: parent.right

@@ -39,6 +39,7 @@ CarPane {
                 radius: 0.14; falloffRadius: 0.17
                 color: palette.highlightColor
                 cache: false
+                pattern: Qt.resolvedUrl("glass-pattern.png")  // see CarSwitch.qml
             }
             Column {
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter

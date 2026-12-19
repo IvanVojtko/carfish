@@ -29,21 +29,24 @@ SSH_HOST=${SSH_HOST:-defaultuser@127.0.0.1}
 SSH_PORT=${SSH_PORT:-2223}
 SSH_KEY=${SSH_KEY:-$HOME/SailfishOS/vmshare/ssh/private_keys/sdk}
 OUT=${OUT:-$PWD/carfish-shots}
-SIZES=${SIZES:-wide hd small ford tall fullhd}
+SIZES=${SIZES:-wide hd small ford fordlow tall fullhd}
 LOOKS=${LOOKS:-night day}
-ALL=drive,nav,speeding,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
+ALL=drive,nav,roundabout,speeding,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
 PLAN=${1:-$ALL}
 
+# WxH, or WxH@DPI with the density a head unit reported for that mode (the UI
+# is sized from it; without one it goes by the pixels alone).
 size_of() {
     case $1 in
-        wide)   echo 1920x720 ;;    # wide dashboard strip
-        hd)     echo 1280x720 ;;    # the common 16:9 head unit
-        small)  echo 800x480 ;;     # small 7" units
-        ford)   echo 1042x1080 ;;   # Ford SYNC 4 portrait area
-        tall)   echo 720x1280 ;;    # upright screen
-        fullhd) echo 1920x1080 ;;
-        *x*)    echo "$1" ;;
-        *)      echo "unknown size $1" >&2; exit 1 ;;
+        wide)    echo 1920x720 ;;        # wide dashboard strip
+        hd)      echo 1280x720@240 ;;    # the common 16:9 head unit
+        small)   echo 800x480@160 ;;     # small 7" units
+        ford)    echo 1042x1080@185 ;;   # a large upright panel's visible area, 1080p mode
+        fordlow) echo 695x720@123 ;;     # the same panel in its 720p mode: same layout
+        tall)    echo 720x1280 ;;        # upright screen
+        fullhd)  echo 1920x1080 ;;
+        *x*)     echo "$1" ;;
+        *)       echo "unknown size $1" >&2; exit 1 ;;
     esac
 }
 
@@ -61,12 +64,15 @@ dev() { ssh $OPTS -p "$SSH_PORT" "$SSH_HOST" "$@"; }
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-cp "$CARQML"/*.qml "$HERE/CarShots.qml" "$HERE/drive.nmea" "$HERE/cover.png" "$STAGE/"
+cp "$CARQML"/*.qml "$CARQML"/*.png "$HERE/CarShots.qml" "$HERE/drive.nmea" "$HERE/cover.png" "$STAGE/"
 mkdir -p "$OUT"
 COUNT=$(echo "$PLAN" | tr ',' '\n' | wc -l)
 
 for name in $SIZES; do
-    size=$(size_of "$name")
+    mode=$(size_of "$name")
+    size=${mode%@*}
+    dpi=
+    case $mode in *@*) dpi="--preview-dpi ${mode#*@}" ;; esac
     for look in $LOOKS; do
         night=true; rhd=false
         [ "$look" = day ] && night=false
@@ -77,7 +83,7 @@ for name in $SIZES; do
         scp -q $OPTS -P "$SSH_PORT" "$STAGE"/* "$SSH_HOST":carfish-uishots/
         dev "export XDG_RUNTIME_DIR=/run/user/100000 WAYLAND_DISPLAY=/run/display/wayland-0 QT_QPA_PLATFORM=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/100000/dbus/user_bus_socket
              : > ~/carfish.log
-             /usr/bin/carfish --headless --preview --preview-size $size --car-qml ~/carfish-uishots/CarShots.qml >/dev/null 2>&1 &
+             /usr/bin/carfish --headless --preview --preview-size $size $dpi --car-qml ~/carfish-uishots/CarShots.qml >/dev/null 2>&1 &
              pid=\$!
              i=0
              while [ \$i -lt $((COUNT * 14 + 40)) ]; do
@@ -87,7 +93,7 @@ for name in $SIZES; do
              sleep 1; kill \$pid
              grep 'shots: FAILED\|preview failed\|shots: unknown' ~/carfish.log || true"
         scp -q $OPTS -P "$SSH_PORT" "$SSH_HOST:carfish-shots/$tag-*.png" "$OUT/" || echo "no stills for $tag"
-        echo "$tag ($size): $(ls "$OUT" | grep -c "^$tag-") stills"
+        echo "$tag ($mode): $(ls "$OUT" | grep -c "^$tag-") stills"
     done
 done
 echo "stills in $OUT"
