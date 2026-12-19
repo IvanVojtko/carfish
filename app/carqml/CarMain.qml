@@ -336,7 +336,7 @@ Rectangle {
         }
         // Games for a parked car (GameScreen.qml). Unloaded when left.
         Loader {
-            active: root.activeApp === "games"
+            active: root.activeApp === "games" && root.cw > 0 && root.ch > 0
             visible: active
             x: root.cx; width: root.cw; height: root.ch
             sourceComponent: Component { GameScreen { car: root } }

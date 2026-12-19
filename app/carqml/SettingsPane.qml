@@ -35,8 +35,8 @@ CarPane {
         clip: true
         // Wide screens: the layout and the look left, speed and the ambient
         // lights right; narrow ones stack them.
-        readonly property bool twoCols: width > Theme.itemSizeHuge * 5
-        readonly property real colW: twoCols ? Math.floor(width / 2) : width
+        readonly property bool twoCols: flick.width > Theme.itemSizeHuge * 5
+        readonly property real colW: flick.twoCols ? Math.floor(flick.width / 2) : flick.width
 
         Flow {
             id: flow
