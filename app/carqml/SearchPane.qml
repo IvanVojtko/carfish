@@ -53,8 +53,10 @@ CarPane {
                 anchors { left: queryIcon.right; leftMargin: Theme.paddingMedium
                           verticalCenter: parent.verticalCenter }
                 width: Math.min(implicitWidth, parent.width - x - Theme.paddingLarge)
-                // a long query keeps its end (where the typing is) in view
-                horizontalAlignment: implicitWidth > width ? Text.AlignRight : Text.AlignLeft
+                // a long query keeps its end (where the typing is) in view;
+                // a hint that doesn't fit fades out at its end
+                horizontalAlignment: pane.car.searchText.length > 0 && implicitWidth > width ? Text.AlignRight
+                                                                                             : Text.AlignLeft
                 truncationMode: TruncationMode.Fade
                 readonly property bool typed: pane.car.searchText.length > 0 || pane.car.chargerMode
                 color: typed ? palette.primaryColor : palette.secondaryColor
@@ -64,7 +66,7 @@ CarPane {
                       : pane.car.searchText.length ? pane.car.searchText
                       : pane.car.pickPlace === "home" ? "Search for your home address"
                       : pane.car.pickPlace === "work" ? "Search for your work address"
-                      : pane.kbShown ? "Type a destination" : "Tap to type a destination"
+                      : pane.kbShown ? "Type a destination" : "Where to?"
             }
             // the text cursor, while the keyboard is up
             Rectangle {
