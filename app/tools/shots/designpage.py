@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Build the car screen's design page from a folder of carshots.sh stills.
+"""Build the car screen's design page.
 
-    designpage.py STILLS_DIR [OUT_DIR]
+    designpage.py STILLS_DIR [OUT_DIR]     from a folder of carshots.sh stills
+    designpage.py --from-images [OUT_DIR]  from the images already in OUT_DIR
 
-Writes OUT_DIR/index.html and OUT_DIR/img/*.webp (default OUT_DIR:
-docs/car-ui at the top of the repository). The page is static, so GitHub
-Pages can serve it as it is. Only the stills the page shows are converted;
-the stills carry sample data only (see CarShots.qml).
+Writes OUT_DIR/index.html and, in the first form, OUT_DIR/img/*.webp
+(default OUT_DIR: docs/car-ui at the top of the repository). The page is
+static, so GitHub Pages can serve it as it is. Only the stills the page
+shows are converted; the stills carry sample data only (see CarShots.qml).
+
+The first form is for after carshots.sh has made new stills (that needs the
+Sailfish emulator, so it is done by hand). The second rebuilds the page
+around the images that are checked in: the Pages workflow runs it on every
+push to main, so the text here is all it takes to change the page.
 
 Needs Pillow with WebP support.
 """
@@ -70,13 +76,20 @@ class Page:
 
     def fig(self, name, caption=None, cls=""):
         """One still as a figure; converts it on first use."""
-        src = os.path.join(self.stills, name + ".png")
-        if not os.path.exists(src):
-            return ""
+        webp = os.path.join(self.out, "img", name + ".webp")
         if name not in self.used:
-            im = Image.open(src).convert("RGB")
-            im.save(os.path.join(self.out, "img", name + ".webp"), "WEBP", quality=84, method=6)
-            self.used[name] = im.size
+            if self.stills is None:          # --from-images: what is checked in
+                if not os.path.exists(webp):
+                    return ""
+                with Image.open(webp) as im:
+                    self.used[name] = im.size
+            else:
+                src = os.path.join(self.stills, name + ".png")
+                if not os.path.exists(src):
+                    return ""
+                im = Image.open(src).convert("RGB")
+                im.save(webp, "WEBP", quality=84, method=6)
+                self.used[name] = im.size
         w, h = self.used[name]
         state = name.split("-", 2)[2]
         text = html.escape(caption if caption else TITLES.get(state, state))
@@ -123,9 +136,10 @@ footer { color:var(--dim); font-size:14px; margin-top:72px; border-top:1px solid
 
 def build(stills, out):
     os.makedirs(os.path.join(out, "img"), exist_ok=True)
-    for f in os.listdir(os.path.join(out, "img")):
-        if f.endswith(".webp"):
-            os.remove(os.path.join(out, "img", f))
+    if stills is not None:                   # new stills replace all the images
+        for f in os.listdir(os.path.join(out, "img")):
+            if f.endswith(".webp"):
+                os.remove(os.path.join(out, "img", f))
     p = Page(stills, out)
     rev, date = git("rev-parse", "--short", "HEAD"), git("log", "-1", "--format=%cs")
     b = []
@@ -356,8 +370,8 @@ phone), runs the installed build in preview mode once per screen size and look, 
 and fetches a PNG of each. The same scene can tap through the UI the way the car's touch screen does and
 reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder of stills into this page.</p>""")
 
-    add('<footer>Built from %d stills%s. Map data © OpenStreetMap contributors.</footer>'
-        % (len(p.used), (" of commit %s (%s)" % (rev, date)) if rev else ""))
+    add('<footer>%d stills%s. Map data © OpenStreetMap contributors.</footer>'
+        % (len(p.used), ("; page generated at commit %s (%s)" % (rev, date)) if rev else ""))
 
     doc = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
            '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -372,4 +386,5 @@ reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    build(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, "docs", "car-ui"))
+    source = None if sys.argv[1] == "--from-images" else sys.argv[1]
+    build(source, sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, "docs", "car-ui"))

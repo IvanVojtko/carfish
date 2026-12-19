@@ -266,7 +266,9 @@ looks for it as the git submodule `app/external/carfish-lib`
 overrides. It is built static and linked into the app, so the RPM is unchanged.
 
 **Continuous integration** builds the device RPM on every push — see
-[`.github/workflows/build-rpm.yml`](.github/workflows/build-rpm.yml). The RPMs
+[`.github/workflows/build-rpm.yml`](.github/workflows/build-rpm.yml). A second
+workflow, [`pages.yml`](.github/workflows/pages.yml), publishes the car screen's
+design page (`docs/`) to GitHub Pages on every push to main. The RPMs
 are uploaded as workflow artifacts (and attached to GitHub Releases on tags).
 
 ## Install & run
