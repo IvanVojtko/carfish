@@ -4,19 +4,24 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
-## Unreleased
+## 0.7.0 (2026-12-19)
 
 ### New features
 - **MirrorLink (experimental).** A *Protocol* choice on the main screen picks
   Android Auto or MirrorLink, for cars that have MirrorLink but no Android
   Auto. MirrorLink runs over the USB cable (the phone becomes a small network
   for the car) and shows the same car UI. It hasn't been seen working in a car
-  yet. Without a certificate from the MirrorLink consortium, which no longer
-  issues them, the car shows the phone only while it is parked. Sound plays
-  over the phone's Bluetooth link to the car. If the car lists Carfish but
-  never shows it, *Car compatibility* changes how the phone describes itself.
-  Automatic start over USB follows the chosen protocol. *CarPlay* is listed
-  too, as coming soon.
+  yet: in the one try so far the car never talked to the phone over USB. When
+  that happens the status line says so after 20 seconds, and the log records
+  what the USB port looked like before and after the switch (no cable, a
+  charger, a cable or socket that only carries power, or a car that was
+  talking to the phone and did not come back), so a log from a failed try
+  shows where it stopped. Without a certificate from the MirrorLink
+  consortium, which no longer issues them, the car shows the phone only while
+  it is parked. Sound plays over the phone's Bluetooth link to the car. If the
+  car lists Carfish but never shows it, *Car compatibility* changes how the
+  phone describes itself. Automatic start over USB follows the chosen
+  protocol. *CarPlay* is listed too, as coming soon.
 - **Entertainment: DOOM in a parked car.** A fourth button on the car's
   navigation rail (after Maps, Music and Phone) opens Entertainment, which
   runs id Software's original DOOM (from its GPL source release) on the car
@@ -55,20 +60,17 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **OSM Scout Server as the map.** For whole countries with no connection,
   Carfish can take its tiles from OSM Scout Server on the phone, and starts it
   when needed. It needs that app's raster tiles profile and map data.
-
 - **Real night maps.** At night the car map shows the provider's own night
   style where it has one (TomTom, Stadia Maps, Thunderforest, CARTO, OSM Scout
   Server) instead of the day map under a dark tint. The switch keeps the old
   map on screen until the new one has loaded. Other providers are dimmed as
   before; the provider list says which have a night style.
-
 - **Large, sharp map.** With a provider that has double-resolution tiles
   (TomTom, Stadia Maps, Thunderforest, CARTO, basemap.at, OSM Scout Server, or
   a custom URL with `{r}`) the car map shows the same area with text and roads
   twice the size, in full sharpness. On by default; *Large, sharp map* on the
   main screen turns it off. Downloaded areas stay in normal resolution and
   are used when there is no connection.
-
 - **Routes that follow live traffic.** With a TomTom key set, routes now come
   from TomTom's routing instead of the OSRM demo server: the route, the time
   left and the arrival time take the traffic into account, and are brought up
@@ -106,6 +108,13 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   to its line, not to its nearest point, so a long straight stretch with few
   points no longer counts as leaving it. A route that arrives after the car
   has moved on skips the instructions already behind it.
+- **Music for head units that ask for compressed sound.** Carfish always
+  offered music uncompressed and ignored what the head unit asked for. One
+  that asks for AAC now gets AAC; this needs the `gstreamer1.0-libav` package
+  on the phone, and without it Carfish says so in the log. The log also lists
+  what each of the car's audio outputs asks for, and says when the car does
+  not answer the music setup. Not confirmed in a car yet: it follows a report
+  of a Mitsubishi (Bosch head unit) that never played music.
 - A route request still on its way when navigation is stopped no longer
   starts it again.
 - The tile cache holds 1 GB instead of 300 MB.
@@ -113,15 +122,6 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   no longer ends up in the log.
 
 ### Fixes
-- **MirrorLink: a car that stays silent on the USB cable is now reported.**
-  The first try in a real car ended with nothing on the car's screen and
-  nothing in the log to say why: the car never talked to the phone over USB at
-  all. After 20 seconds of that the status line now says so, and the log says
-  what the USB port looks like: no cable, a charger, a cable or socket that
-  only carries power, or a car that was talking to the phone before the switch
-  to MirrorLink and did not come back. The log also records the state of the
-  USB port before the switch, each change after it, and the kernel's lines
-  about it.
 - **USB is given back when the app dies.** If Carfish crashed or was killed
   during a wired session (Android Auto or MirrorLink), the phone stayed in the
   session's USB mode, with no charging-mode or file-transfer connection to a
