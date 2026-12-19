@@ -1,6 +1,7 @@
 #include "controller.h"
 #include "carfish_version.h"
 #include "crashlog.h"
+#include "games/doomview.h"
 
 #include <QCommandLineParser>
 #include <QDBusConnection>
@@ -23,12 +24,15 @@
 // Headless mode runs a session without the phone UI, e.g. over SSH on the
 // phone or on a desktop PC against a fake head unit:
 //   carfish --headless --mode tcp-server --cert c.pem --key k.pem
+// MirrorLink against the library's scripted car (tools/fake_ml_hu.py):
+//   carfish --headless --mode mirrorlink-local
+//   python3 fake_ml_hu.py --url http://127.0.0.1:8080/description.xml
 static int runHeadless(QGuiApplication &app)
 {
     QCommandLineParser p;
     p.addHelpOption();
     p.addOption({ QStringLiteral("headless"), QStringLiteral("Run without UI.") });
-    p.addOption({ QStringLiteral("mode"), QStringLiteral("wireless | usb | tcp-server"), QStringLiteral("mode"),
+    p.addOption({ QStringLiteral("mode"), QStringLiteral("wireless | usb | tcp-server | mirrorlink (USB) | mirrorlink-local (127.0.0.1, no USB)"), QStringLiteral("mode"),
                   QStringLiteral("tcp-server") });
     p.addOption({ QStringLiteral("cert"), QStringLiteral("PEM certificate chain."), QStringLiteral("file") });
     p.addOption({ QStringLiteral("key"), QStringLiteral("PEM private key."), QStringLiteral("file") });
@@ -69,9 +73,14 @@ static int runHeadless(QGuiApplication &app)
     }
 
     const QString mode = p.value(QStringLiteral("mode"));
-    controller.start(mode == QLatin1String("wireless") ? Controller::Wireless
-                     : mode == QLatin1String("usb")    ? Controller::Usb
-                                                       : Controller::TcpServer);
+    if (mode == QLatin1String("mirrorlink"))
+        controller.startMirrorLink();
+    else if (mode == QLatin1String("mirrorlink-local"))
+        controller.startMirrorLink(QStringLiteral("127.0.0.1"));
+    else
+        controller.start(mode == QLatin1String("wireless") ? Controller::Wireless
+                         : mode == QLatin1String("usb")    ? Controller::Usb
+                                                           : Controller::TcpServer);
     // start() bails synchronously (without ever running) when the credentials
     // in phone storage are missing or invalid; don't hang the event loop.
     if (!controller.running()) {
@@ -95,6 +104,7 @@ int main(int argc, char *argv[])
     } afterMain;
     QCoreApplication::setApplicationVersion(QStringLiteral(CARFISH_VERSION));
     gst_init(&argc, &argv);
+    DoomView::registerType(); // the car UI's Entertainment pane
 
 #ifdef CARFISH_DESKTOP
     QGuiApplication app(argc, argv);

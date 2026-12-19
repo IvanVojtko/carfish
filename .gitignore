@@ -23,6 +23,9 @@ cert/
 qwen/
 
 # Proprietary / copyrighted binaries used only as local reference material.
+# DOOM game data (even the shareware WAD): the user supplies it on the phone.
+*.wad
+*.WAD
 *.apk
 *.apkm
 *.xapk

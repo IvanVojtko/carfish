@@ -9,6 +9,7 @@
 #include <QString>
 #include <QTimer>
 
+#include "aacencoder.h"
 #include "mainvolume.h"
 
 #include <carfish/streams.h>
@@ -34,7 +35,12 @@ public:
     {
         return start(m_requestedDevice, sampleRate, channels, error);
     }
-    QString describe() const override { return m_device; }
+    QString describe() const override
+    {
+        return m_codec == carfish::AudioCodec::Aac ? m_device + QStringLiteral(", encoded to AAC") : m_device;
+    }
+    // AAC for a car that asks for it, when avenc_aac is installed.
+    bool setCodec(carfish::AudioCodec codec) override;
 
     // device: PulseAudio source name, e.g. "sink.primary.monitor". The token
     // "@DEFAULT_MONITOR@" (or an empty string) selects "loopback" mode
@@ -122,6 +128,8 @@ private:
     int m_gen = 0;             // bumps on stop(); stale async pactl results are ignored
     bool m_checkBusy = false;  // an async re-check chain is running
     bool m_checkAgain = false; // another was requested meanwhile
+    carfish::AudioCodec m_codec = carfish::AudioCodec::Pcm;
+    AacEncoder m_aac;          // PCM -> AAC when m_codec is Aac (runs with the capture)
     MainVolume m_volume;       // phone media volume held at the top while capturing
     QStringList m_pausedPlayers; // paused by us when the car took audio focus
     QString m_startDevice;     // as passed to start(), for resumeCapture()

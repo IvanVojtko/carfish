@@ -217,6 +217,16 @@ QObject *CarScreen::navBridge() const
     return m_navBridge;
 }
 
+void CarScreen::setDrivingStatus(int status)
+{
+    if (m_drivingStatus == status)
+        return;
+    const bool before = parked();
+    m_drivingStatus = status;
+    if (parked() != before)
+        emit parkedChanged();
+}
+
 bool CarScreen::nightMode() const
 {
     if (m_themeMode == QLatin1String("day"))

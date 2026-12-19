@@ -36,9 +36,13 @@ Page {
 
             TextSwitch {
                 text: qsTr("When a USB cable is plugged in")
-                description: qsTr("Starts wired Android Auto. If no car answers within 15 s "
-                                  + "(a computer or charger), normal USB comes back. A cable "
-                                  + "takes over from wireless Android Auto.")
+                description: controller.protocol === 1
+                             ? qsTr("Starts MirrorLink (the protocol chosen on the main page): the USB "
+                                    + "becomes a network for the car at once. If no MirrorLink car "
+                                    + "answers within 30 s (a computer or charger), normal USB comes back.")
+                             : qsTr("Starts wired Android Auto. If no car answers within 15 s "
+                                    + "(a computer or charger), normal USB comes back. A cable "
+                                    + "takes over from wireless Android Auto.")
                 checked: controller.usbAutoStart
                 onClicked: controller.usbAutoStart = checked
             }

@@ -2,7 +2,8 @@ Name:       carfish
 Summary:    Android Auto projection for Sailfish OS
 Version:    0.6.0
 Release:    1
-License:    GPLv3
+# carfish-doom (thirdparty/doom, id Software's DOOM source release) is GPLv2.
+License:    GPLv3 and GPLv2
 URL:        https://example.org/carfish
 Source0:    %{name}-%{version}.tar.bz2
 Requires:   sailfishsilica-qt5 >= 0.10.9
@@ -27,6 +28,8 @@ Requires:   qtcontacts-sqlite-qt5
 Requires:   qt5-plugin-sqldriver-sqlite
 # hardware H.264 encoder (droidvenc) on real devices
 Recommends: gstreamer1.0-droid
+# AAC media audio, for the few head units that ask for it instead of PCM.
+Recommends: gstreamer1.0-libav
 BuildRequires:  pkgconfig(sailfishapp) >= 1.0.2
 BuildRequires:  pkgconfig(Qt5Core)
 BuildRequires:  pkgconfig(Qt5Network)
@@ -125,6 +128,7 @@ fi
 %{_bindir}/%{name}
 %{_bindir}/%{name}-helper
 %{_bindir}/%{name}-autostartd
+%{_bindir}/%{name}-doom
 %{_datadir}/%{name}
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png

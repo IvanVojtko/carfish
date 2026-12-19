@@ -46,6 +46,14 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
   wireless; when the car disconnects, Android Auto stops and Carfish closes if
   it was opened for the car.
 - **TCP server** — for testing against a simulator on `:5277`.
+- **MirrorLink (experimental, not yet seen working in a car)** — picked under
+  *Protocol* on the main screen, for cars without Android Auto. The root
+  helper turns the phone's USB into a CDC-NCM network adapter with a DHCP
+  server; the car finds the phone over UPnP and shows the same car UI over VNC
+  (raw pixels, only what changed). No certificate exists for it any more, so
+  the car shows the phone only while parked; sound stays on Bluetooth.
+  Automatic start over USB follows the chosen protocol. *CarPlay* is listed as
+  coming soon.
 - **AAP** — TLS (phone acts as the TLS server with mutual auth), version/auth
   negotiation, service discovery, per-channel open, ping, teardown; framed
   `[channel][flags][len][msgId][protobuf]`.
@@ -130,8 +138,9 @@ OS:
 - drives connman to join the car's Wi‑Fi and **pins the default route to
   cellular**, so you keep internet (maps, streaming) while the car's
   uplink-less AP carries only the projection traffic;
-- switches the USB gadget to an Android Auto accessory for wired sessions, and
-  puts the phone's normal USB mode back afterwards;
+- switches the USB gadget to an Android Auto accessory for wired sessions (or
+  to MirrorLink's USB network), and puts the phone's normal USB mode back
+  afterwards;
 - reads the address book, which Sailfish keeps in a database ordinary apps
   can't open, and hands names and numbers to Carfish only.
 
@@ -287,6 +296,9 @@ stats every 10 s, the car's USB events and, if Carfish crashes, a backtrace.
   sends touch on click/drag, and plays the media audio; presets mimic real cars
   (resolution, margins, touch space).
 - `carfish --headless --preview` — snapshot the UI to a PNG on the desk.
+- `carfish --headless --mode mirrorlink-local` with carfish-lib's
+  `tools/fake_ml_hu.py --url http://127.0.0.1:8080/description.xml` — a
+  scripted MirrorLink car; saves what the car would show as a PNG.
 
 See [`app/README.md`](app/README.md) for details.
 

@@ -28,13 +28,103 @@ Page {
             Button {
                 anchors.horizontalCenter: parent.horizontalCenter
                 preferredWidth: Theme.buttonWidthLarge
+                enabled: controller.running || !protocolBox.carPlay
                 text: controller.running ? qsTr("Stop") : qsTr("Start")
-                onClicked: controller.running ? controller.stop()
-                                              : controller.start(modeBox.currentIndex)
+                onClicked: {
+                    if (controller.running)
+                        controller.stop()
+                    else if (protocolBox.mirrorLink)
+                        controller.startMirrorLink()
+                    else
+                        controller.start(modeBox.currentIndex)
+                }
+            }
+
+            ComboBox {
+                id: protocolBox
+                // 0 Android Auto, 1 MirrorLink: controller.protocol. 2 CarPlay
+                // is only shown here (not implemented), never saved.
+                readonly property bool androidAuto: currentIndex === 0
+                readonly property bool mirrorLink: currentIndex === 1
+                readonly property bool carPlay: currentIndex === 2
+                property bool ready: false
+                // Set from the setting, not bound to it: Silica sets
+                // currentIndex itself while the menu fills.
+                function follow() {
+                    var i = controller.running ? (controller.mirrorLinkRunning ? 1 : 0) : controller.protocol
+                    if (!carPlay || controller.running) {
+                        if (currentIndex !== i) currentIndex = i
+                    }
+                }
+                enabled: !controller.running
+                label: qsTr("Protocol")
+                description: mirrorLink
+                             ? qsTr("Not yet tried in a car. For cars without Android Auto: "
+                                    + "over USB only, shown only while the car is parked, "
+                                    + "and sound goes over Bluetooth.")
+                             : ""
+                Component.onCompleted: { follow(); ready = true }
+                onCurrentIndexChanged: if (ready && currentIndex >= 0 && currentIndex < 2
+                                               && currentIndex !== controller.protocol)
+                                           controller.protocol = currentIndex
+                Connections {
+                    target: controller
+                    onProtocolChanged: protocolBox.follow()
+                    onRunningChanged: protocolBox.follow()
+                }
+                menu: ContextMenu {
+                    MenuItem { text: qsTr("Android Auto") }
+                    MenuItem { text: qsTr("MirrorLink (experimental)") }
+                    MenuItem { text: qsTr("CarPlay (coming soon)") }
+                }
+            }
+
+            Label {
+                visible: protocolBox.carPlay
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeLarge
+                color: Theme.highlightColor
+                text: qsTr("CarPlay: coming soon")
+            }
+
+            ComboBox {
+                id: mlProfileBox
+                visible: protocolBox.mirrorLink
+                property var profiles: controller.mirrorLinkProfiles
+                property bool ready: false
+                function follow() {
+                    var i = Math.max(0, profiles.indexOf(controller.mirrorLinkProfile))
+                    if (currentIndex !== i) currentIndex = i
+                }
+                label: qsTr("Car compatibility")
+                description: qsTr("How the phone describes itself to the car. If the car lists "
+                                  + "Carfish but never shows it, try the next one.")
+                Component.onCompleted: { follow(); ready = true }
+                onCurrentIndexChanged: if (ready && currentIndex >= 0 && currentIndex < profiles.length)
+                                           controller.mirrorLinkProfile = profiles[currentIndex]
+                Connections {
+                    target: controller
+                    onMirrorLinkProfileChanged: mlProfileBox.follow()
+                }
+                menu: ContextMenu {
+                    Repeater {
+                        model: mlProfileBox.profiles
+                        MenuItem {
+                            text: modelData === "phone-like" ? qsTr("Like a certified phone")
+                                : modelData === "spec-1.0" ? qsTr("MirrorLink 1.0, as specified")
+                                : modelData === "spec-1.1" ? qsTr("MirrorLink 1.1, as specified")
+                                : modelData
+                        }
+                    }
+                }
             }
 
             ComboBox {
                 id: modeBox
+                visible: protocolBox.androidAuto
                 enabled: !controller.running
                 label: qsTr("Connection")
                 currentIndex: controller.mode
@@ -59,7 +149,10 @@ Page {
                 property string summaryText: summary()
                 label: qsTr("Automatic start")
                 value: summaryText
-                description: qsTr("Start Android Auto when a car connects over Bluetooth or USB.")
+                description: protocolBox.mirrorLink
+                             ? qsTr("Start MirrorLink when a USB cable is plugged in, or wireless "
+                                    + "Android Auto when a car connects over Bluetooth.")
+                             : qsTr("Start Android Auto when a car connects over Bluetooth or USB.")
                 onClicked: pageStack.push(Qt.resolvedUrl("AutoStartPage.qml"))
                 Connections {
                     target: controller
@@ -72,12 +165,13 @@ Page {
                 label: qsTr("Music player")
                 value: controller.mediaApp === "" ? qsTr("None")
                                                   : (controller.appName(controller.mediaApp) || controller.mediaApp)
-                description: qsTr("Opened when Android Auto starts. The car shows whichever player "
+                description: qsTr("Opened when Carfish starts for a car. The car shows whichever player "
                                   + "is playing, or this one when none is.")
                 onClicked: pageStack.push(Qt.resolvedUrl("PlayerPickerPage.qml"))
             }
 
             ValueButton {
+                visible: protocolBox.androidAuto
                 function summary() {
                     var a = controller.screenAdjust
                     return a.override || a.touch !== 0 ? qsTr("Adjusted") : qsTr("As the car reports")
@@ -90,6 +184,7 @@ Page {
 
             TextField {
                 width: parent.width
+                visible: protocolBox.androidAuto
                 enabled: !controller.running
                 label: qsTr("Certificate chain (PEM)")
                 text: controller.certPath
@@ -98,6 +193,7 @@ Page {
 
             TextField {
                 width: parent.width
+                visible: protocolBox.androidAuto
                 enabled: !controller.running
                 label: qsTr("Private key (PEM)")
                 text: controller.keyPath
@@ -105,6 +201,7 @@ Page {
             }
 
             Label {
+                visible: protocolBox.androidAuto
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * x
                 wrapMode: Text.Wrap

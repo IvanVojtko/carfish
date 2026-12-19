@@ -7,6 +7,30 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 ## Unreleased
 
 ### New features
+- **MirrorLink (experimental).** A *Protocol* choice on the main screen picks
+  Android Auto or MirrorLink, for cars that have MirrorLink but no Android
+  Auto. MirrorLink runs over the USB cable (the phone becomes a small network
+  for the car) and shows the same car UI. It hasn't been seen working in a car
+  yet. Without a certificate from the MirrorLink consortium, which no longer
+  issues them, the car shows the phone only while it is parked. Sound plays
+  over the phone's Bluetooth link to the car. If the car lists Carfish but
+  never shows it, *Car compatibility* changes how the phone describes itself.
+  Automatic start over USB follows the chosen protocol. *CarPlay* is listed
+  too, as coming soon.
+- **Entertainment: DOOM in a parked car.** A fourth button on the car's
+  navigation rail (after Maps, Music and Phone) opens Entertainment, which
+  runs id Software's original DOOM (from its GPL source release) on the car
+  screen, played with a Bluetooth or USB game controller (or keyboard)
+  connected to the phone. It only runs while the car reports that it is
+  parked: when the car starts moving the game pauses at once, hides, goes
+  silent and hands the controller back, and continues only when you tap
+  Resume with the car parked again. The game files are not included: copy
+  `doom.wad`, `doom2.wad` (or the free shareware `doom1.wad`) to
+  *Documents/Doom* on the phone. Sound effects play through the car, kept in
+  step with the picture: cars hold up to a second of audio before playing it,
+  so while a game runs Carfish keeps that queue short (and gives it back for
+  music afterwards). Music isn't played yet. The Exit button sits beside the
+  picture, not on it.
 - **Car screen adjustments.** For a head unit that describes its screen
   wrongly, *Car screen* on the main screen sets the margins by hand and picks
   how its touches map. The settings are kept per car and apply at once while
@@ -89,6 +113,20 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   no longer ends up in the log.
 
 ### Fixes
+- **MirrorLink: a car that stays silent on the USB cable is now reported.**
+  The first try in a real car ended with nothing on the car's screen and
+  nothing in the log to say why: the car never talked to the phone over USB at
+  all. After 20 seconds of that the status line now says so, and the log says
+  what the USB port looks like: no cable, a charger, a cable or socket that
+  only carries power, or a car that was talking to the phone before the switch
+  to MirrorLink and did not come back. The log also records the state of the
+  USB port before the switch, each change after it, and the kernel's lines
+  about it.
+- **USB is given back when the app dies.** If Carfish crashed or was killed
+  during a wired session (Android Auto or MirrorLink), the phone stayed in the
+  session's USB mode, with no charging-mode or file-transfer connection to a
+  computer, until the next session. The helper now notices that the app is
+  gone and restores the normal USB mode at once.
 - **Touch on head units that copy their picture size into the touch panel**
   (e.g. a SmartScreen Tcar with a 1280x475 visible picture): taps landed
   above the finger, by up to 160 px at the bottom of the screen.

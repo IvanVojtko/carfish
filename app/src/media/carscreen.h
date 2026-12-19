@@ -79,6 +79,11 @@ class CarScreen : public QObject
     Q_PROPERTY(int evRange READ evRange NOTIFY energyChanged)
     Q_PROPERTY(bool evElectric READ evElectric NOTIFY energyChanged)
     Q_PROPERTY(bool evLow READ evLow NOTIFY energyChanged)
+    // The head unit's driving status (AAP DrivingStatus bitmask; 0 =
+    // unrestricted) and what it means for the UI: parked is true only once the
+    // car has reported "unrestricted" in this session. Until the first report,
+    // and with no car, it is false: the Entertainment pane stays locked.
+    Q_PROPERTY(bool parked READ parked NOTIFY parkedChanged)
 public:
     explicit CarScreen(QQmlEngine *engine, QObject *parent = nullptr);
     ~CarScreen() override;
@@ -149,6 +154,9 @@ public:
     double evCapacityKwh() const { return m_evCapacityKwh; }
     void setEvCapacityKwh(double kwh) { m_evCapacityKwh = kwh; }
 
+    bool parked() const { return m_drivingStatus == 0; }
+    void setDrivingStatus(int status);   // -1 = unknown (no report yet)
+
     // Touch input from the head unit, already in video pixel coordinates.
     enum TouchAction { Press, Release, Move };
     void touch(TouchAction action, const QPointF &pos);
@@ -186,6 +194,7 @@ signals:
     void lastFixChanged();
     void placesChanged();
     void energyChanged();
+    void parkedChanged();
     void logMessage(const QString &line);
 
 private:
@@ -222,6 +231,7 @@ private:
     int m_evRange = -1;
     bool m_evElectric = false;
     bool m_evLow = false;
+    int m_drivingStatus = -1;
     QObject *m_media = nullptr;
     QObject *m_apps = nullptr;
     QObject *m_phone = nullptr;

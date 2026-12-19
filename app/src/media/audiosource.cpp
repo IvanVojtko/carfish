@@ -102,6 +102,9 @@ AudioSource::AudioSource(QObject *parent)
 {
     connect(this, &AudioSource::captureChanged, this,
             [this](const QString &d) { emit log(tr("media audio: now capturing %1").arg(d)); });
+    // AAC frames go to the car like PCM chunks do (carfish::AudioCodec::Aac).
+    connect(&m_aac, &AacEncoder::frame, this, &AudioSource::pcm);
+    connect(&m_aac, &AacEncoder::log, this, &AudioSource::log);
     // Maintain the capture routing for the whole session: the user frequently
     // starts the music well AFTER the car session is up, and droid keeps trying
     // to park the record stream on the microphone, so we re-assert periodically.
@@ -742,6 +745,7 @@ void AudioSource::stopCapture()
     m_recheck.stop();
     stopPulseEvents();
     teardownPipeline();
+    m_aac.stop();
     if (m_loopback)
         releasePlayers();
     m_loopback = false;
@@ -863,5 +867,30 @@ void AudioSource::handleChunk(const QByteArray &data, quint64 timestampUs)
         qCInfo(lcAudio) << (pass ? "media audio: forwarding" : "media audio: muted")
                         << "(on monitor:" << m_onMonitor << ", playing streams:" << m_playingInputs << ")";
     }
-    emit pcm(pass ? data : QByteArray(data.size(), '\0'), timestampUs);
+    const QByteArray out = pass ? data : QByteArray(data.size(), '\0');
+    if (m_codec == carfish::AudioCodec::Aac) {
+        // The silence is encoded too: the car's decoder keeps its timing.
+        if (!m_aac.isRunning()) {
+            QString error;
+            if (!m_aac.start(m_sampleRate, m_channels, &error)) {
+                emit log(tr("media audio: %1").arg(error));
+                return;
+            }
+        }
+        m_aac.push(out);
+        return;
+    }
+    emit pcm(out, timestampUs);
+}
+
+bool AudioSource::setCodec(carfish::AudioCodec codec)
+{
+    if (codec == carfish::AudioCodec::Aac && !AacEncoder::available()) {
+        emit log(tr("media audio: no AAC encoder on this phone (avenc_aac, package gstreamer1.0-libav)"));
+        return false;
+    }
+    if (codec != m_codec)
+        m_aac.stop(); // started again at the next chunk, if still wanted
+    m_codec = codec;
+    return true;
 }

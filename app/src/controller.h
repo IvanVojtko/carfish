@@ -17,6 +17,7 @@ class QImage;
 class AppRegistry;
 class CarScreen;
 class TileStore;
+class DoomGame;
 class MprisController;
 class PhoneManager;
 class LedController;
@@ -24,6 +25,8 @@ class QQmlEngine;
 class QQmlNetworkAccessManagerFactory;
 namespace carfish {
 class BluetoothPairer;
+class MirrorLinkGadgetClient;
+class MirrorLinkSession;
 class Session;
 class Transport;
 class UsbGadgetClient;
@@ -38,6 +41,16 @@ class Controller : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int mode READ mode NOTIFY modeChanged)
+    // What the phone speaks to the car: Android Auto or MirrorLink (Protocol).
+    // CarPlay is only a placeholder on the phone page, never a value here.
+    Q_PROPERTY(int protocol READ protocol WRITE setProtocol NOTIFY protocolChanged)
+    // The MirrorLink session is the one running (else Android Auto, if any).
+    Q_PROPERTY(bool mirrorLinkRunning READ mirrorLinkRunning NOTIFY runningChanged)
+    // How the phone describes itself to a MirrorLink car: one of
+    // mirrorLinkProfiles (carfish::mirrorlink::Profile names). Head units
+    // differ; one that lists the phone but never shows it may take another.
+    Q_PROPERTY(QStringList mirrorLinkProfiles READ mirrorLinkProfiles CONSTANT)
+    Q_PROPERTY(QString mirrorLinkProfile READ mirrorLinkProfile WRITE setMirrorLinkProfile NOTIFY mirrorLinkProfileChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     // The app version (package version on RPM builds), shown on the main page.
@@ -87,11 +100,19 @@ class Controller : public QObject
 public:
     enum Mode { Wireless = 0, Usb = 1, TcpServer = 2 };
     Q_ENUM(Mode)
+    enum Protocol { AndroidAuto = 0, MirrorLink = 1 };
+    Q_ENUM(Protocol)
 
     explicit Controller(QQmlEngine *engine, QObject *parent = nullptr);
     ~Controller() override;
 
     int mode() const { return m_mode; }
+    int protocol() const;
+    void setProtocol(int protocol);
+    bool mirrorLinkRunning() const { return m_mlActive; }
+    QStringList mirrorLinkProfiles() const;
+    QString mirrorLinkProfile() const;
+    void setMirrorLinkProfile(const QString &name);
     bool running() const { return m_running; }
     QString state() const { return m_state; }
     QString version() const;
@@ -166,6 +187,11 @@ public:
     void setAudioDevice(const QString &dev) { m_audioDevice = dev; }
 
     Q_INVOKABLE void start(int mode);
+    // MirrorLink over USB: the helper turns the phone's USB into a network
+    // and the car finds the phone on it. Experimental, not yet tried in a
+    // car. localAddress (tests): no USB, serve on that address of this
+    // machine, e.g. 127.0.0.1 for the library's tools/fake_ml_hu.py.
+    Q_INVOKABLE void startMirrorLink(const QString &localAddress = QString());
     Q_INVOKABLE void stop();
     // Render the car UI off-car and dump frames to ~/carfish-preview.png,
     // so the projected screen (map etc.) can be inspected on the desk without a
@@ -178,6 +204,8 @@ public:
 
 signals:
     void modeChanged();
+    void protocolChanged();
+    void mirrorLinkProfileChanged();
     void runningChanged();
     void stateChanged();
     void logChanged();
@@ -216,6 +244,8 @@ private:
     void setState(const QString &state);
     void scrubOldLog();
     void startSession(carfish::Transport *transport);
+    void startMirrorLinkSession(const QString &interface, const QString &address);
+    QString mirrorLinkUuid();              // stable per install: the car remembers the phone by it
     void endSession(const QString &reason);
     void launchBackendApps();
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
@@ -258,10 +288,15 @@ private:
     QUrl m_carQml = QUrl::fromLocalFile(QStringLiteral("/usr/share/carfish/carqml/CarMain.qml"));
     CarScreen *m_screen;
     TileStore *m_tiles;          // offline map areas; QML "tileStore"
+    DoomGame *m_games = nullptr; // Entertainment pane (DOOM); QML "games"
     bool m_tileFallback = false; // the chosen provider isn't usable, OpenStreetMap shows
     QQmlNetworkAccessManagerFactory *m_namFactory = nullptr; // sets the OSM User-Agent
     carfish::WirelessSetup *m_wireless = nullptr;
     carfish::UsbGadgetClient *m_usbHelper = nullptr; // wired AA: privileged gadget switch
+    carfish::MirrorLinkGadgetClient *m_mlUsb = nullptr; // MirrorLink: the USB network (helper)
+    QPointer<carfish::MirrorLinkSession> m_mlSession;
+    bool m_mlActive = false;                            // the running attempt is MirrorLink
+    bool m_mlNoHost = false;                            // the "car does not answer on USB" hint is up
     // Started when the car requests Android Auto over USB; fires if the helper
     // never reports ready/failed (a gadget switch stuck in the kernel).
     QTimer m_usbSwitchTimer;

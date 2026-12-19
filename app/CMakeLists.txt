@@ -119,9 +119,13 @@ add_executable(carfish
     src/apps/appregistry.cpp
     src/apps/mpriscontroller.cpp
     src/apps/phonemanager.cpp
+    src/games/doomgame.cpp
+    src/games/doomview.cpp
     src/media/videosource.cpp
     src/media/carvideostream.cpp
+    src/media/carscreenstream.cpp
     src/media/audiosource.cpp
+    src/media/aacencoder.cpp
     src/media/mainvolume.cpp
     src/media/micreceiver.cpp
     src/media/carscreen.cpp
@@ -197,6 +201,29 @@ if(NOT DESKTOP_BUILD)
     target_link_libraries(carfish-helper carfish::system Qt5::Core Qt5::DBus Qt5::Sql)
     install(TARGETS carfish-helper RUNTIME DESTINATION bin)
 endif()
+
+# carfish-doom: id Software's DOOM (thirdparty/doom, GPL-2.0) with a platform
+# layer for Carfish (doom/), for the car's Entertainment pane. A separate
+# process: the app drives it over pipes (doom/cf_platform.h), so the engine's
+# exit()-on-error and global state can't touch the app. Plain C, no deps:
+# libpulse-simple is loaded at run time for the sound.
+file(GLOB DOOM_ENGINE_SOURCES ${CMAKE_SOURCE_DIR}/thirdparty/doom/*.c)
+add_executable(carfish-doom
+    ${DOOM_ENGINE_SOURCES}
+    doom/cf_main.c
+    doom/cf_video.c
+    doom/cf_sound.c
+    doom/cf_input.c)
+target_include_directories(carfish-doom PRIVATE thirdparty/doom doom)
+target_compile_definitions(carfish-doom PRIVATE NORMALUNIX LINUX)
+# The 1990s code needs signed char (ARM's is unsigned), tolerates no strict
+# aliasing, and defines some globals in more than one file.
+target_compile_options(carfish-doom PRIVATE -fsigned-char -fno-strict-aliasing -fcommon)
+# Keep the build quiet about the engine's old-style C; our files keep warnings.
+set_source_files_properties(${DOOM_ENGINE_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+find_package(Threads REQUIRED)
+target_link_libraries(carfish-doom m Threads::Threads ${CMAKE_DL_LIBS})
+install(TARGETS carfish-doom RUNTIME DESTINATION bin)
 
 install(TARGETS carfish RUNTIME DESTINATION bin)
 install(DIRECTORY qml DESTINATION share/carfish)

@@ -5,6 +5,8 @@
 #include <carfish/bluetooth.h>
 #include <carfish/bluetoothpairer.h>
 #include <carfish/credentials.h>
+#include <carfish/mirrorlinkgadgetclient.h>
+#include <carfish/mirrorlinksession.h>
 #include <carfish/session.h>
 #include <carfish/tcptransport.h>
 #include <carfish/usbffstransport.h>
@@ -14,9 +16,11 @@
 #include "apps/appregistry.h"
 #include "apps/mpriscontroller.h"
 #include "apps/phonemanager.h"
+#include "games/doomgame.h"
 #include "led/ledcontroller.h"
 #include "media/audiosource.h"
 #include "media/carscreen.h"
+#include "media/carscreenstream.h"
 #include "media/carvideostream.h"
 #include "media/mainvolume.h"
 #include "media/micreceiver.h"
@@ -43,6 +47,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QImage>
+#include <QLocale>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -52,6 +57,7 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTextStream>
+#include <QUuid>
 
 Q_LOGGING_CATEGORY(lcCtl, "aap.controller")
 
@@ -138,6 +144,15 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         // phone UI manages the downloads.
         m_engine->rootContext()->setContextProperty(QStringLiteral("tileStore"), m_tiles);
     }
+    // Entertainment: DOOM, playable only while the car reports it is parked.
+    // The parked state comes from the head unit's driving-status sensor.
+    m_games = new DoomGame(this);
+    if (m_engine)
+        m_engine->rootContext()->setContextProperty(QStringLiteral("games"), m_games);
+    connect(m_games, &DoomGame::logMessage, this, &Controller::appendLog);
+    connect(m_screen, &CarScreen::parkedChanged, m_games, [this] {
+        m_games->setAllowed(m_screen->parked());
+    });
     connect(m_tiles, &TileStore::log, this, &Controller::appendLog);
     // Let the car QML drop diagnostics into the durable log (carScreen.log(...)).
     connect(m_screen, &CarScreen::logMessage, this, &Controller::appendLog);
@@ -214,7 +229,8 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         if (!m_usbAuto)
             return;
         m_usbAuto = false;
-        appendLog(tr("USB: no car started Android Auto within %1 s; normal USB is back")
+        appendLog(tr("USB: no car started %1 within %2 s; normal USB is back")
+                      .arg(mirrorLinkRunning() ? QStringLiteral("MirrorLink") : QStringLiteral("Android Auto"))
                       .arg(m_usbAutoTimer.interval() / 1000));
         const bool resume = m_resumeWireless;
         stop();
@@ -269,6 +285,17 @@ void Controller::startUsbAuto()
 {
     appendLog(tr("USB cable plugged in: looking for a car (auto-start)"));
     m_usbAutoPrevMode = m_mode;
+    if (protocol() == MirrorLink) {
+        startMirrorLink();
+        if (!m_running)
+            return;
+        // A MirrorLink car takes the phone's address, searches for it and
+        // sends its client profile within seconds; a computer, which may also
+        // take an address from the new network adapter, never gets that far.
+        m_usbAuto = true;
+        m_usbAutoTimer.start(30000);
+        return;
+    }
     start(Usb);
     if (!m_running)
         return;
@@ -281,7 +308,13 @@ void Controller::carConnected(const QString &mode, const QString &device, const 
     if (mode == QLatin1String("usb")) {
         if (!usbAutoStart())
             return;
+        if (mirrorLinkRunning())
+            return;
         if (m_running && m_mode == Usb)
+            return;
+        // Wireless Android Auto stays: the car speaks it, and MirrorLink
+        // would be a step down.
+        if (m_running && protocol() == MirrorLink)
             return;
         if (m_running && m_mode == Wireless) {
             // A cable is the deliberate, steadier choice: switch to wired.
@@ -309,12 +342,14 @@ void Controller::carDisconnected(const QString &mode, const QString &device)
 {
     if (!m_running)
         return;
+    const bool ml = mirrorLinkRunning();
     const bool ours = mode == QLatin1String("usb")
-            ? m_mode == Usb
-            : (m_mode == Wireless && (m_sessionDevice.isEmpty() || m_sessionDevice == device));
+            ? (ml || m_mode == Usb)
+            : (!ml && m_mode == Wireless && (m_sessionDevice.isEmpty() || m_sessionDevice == device));
     if (!ours)
         return;
-    appendLog(mode == QLatin1String("usb") ? tr("USB cable unplugged: stopping Android Auto")
+    appendLog(mode == QLatin1String("usb") ? tr("USB cable unplugged: stopping %1")
+                                                 .arg(ml ? QStringLiteral("MirrorLink") : QStringLiteral("Android Auto"))
                                            : tr("the car disconnected Bluetooth: stopping Android Auto"));
     stop();
     if (m_launchedForCar) {
@@ -396,6 +431,63 @@ void Controller::migrateLegacySettings()
         m_settings.sync();
         appendLog(tr("migrated %1 setting(s) from the previous version").arg(copied));
     }
+}
+
+int Controller::protocol() const
+{
+    return m_settings.value(QStringLiteral("protocol"), int(AndroidAuto)).toInt() == MirrorLink ? MirrorLink
+                                                                                               : AndroidAuto;
+}
+
+void Controller::setProtocol(int protocol)
+{
+    if ((protocol != AndroidAuto && protocol != MirrorLink) || protocol == this->protocol())
+        return;
+    m_settings.setValue(QStringLiteral("protocol"), protocol);
+    m_settings.sync(); // carfish-autostartd reads the file
+    emit protocolChanged();
+}
+
+QStringList Controller::mirrorLinkProfiles() const
+{
+    QStringList names;
+    for (const carfish::mirrorlink::Profile &p : carfish::mirrorlink::Profile::all())
+        names << p.name;
+    return names;
+}
+
+QString Controller::mirrorLinkProfile() const
+{
+    const QString name = m_settings.value(QStringLiteral("mirrorLink/profile")).toString();
+    return mirrorLinkProfiles().contains(name) ? name : carfish::mirrorlink::Profile::phoneLike().name;
+}
+
+void Controller::setMirrorLinkProfile(const QString &name)
+{
+    if (name == mirrorLinkProfile() || !mirrorLinkProfiles().contains(name))
+        return;
+    m_settings.setValue(QStringLiteral("mirrorLink/profile"), name);
+    m_settings.sync();
+    // A running session switches too; the car picks it up the next time it
+    // reads the description (head units repeat that every few seconds).
+    if (m_mlSession) {
+        for (const carfish::mirrorlink::Profile &p : carfish::mirrorlink::Profile::all())
+            if (p.name == name)
+                m_mlSession->setProfile(p);
+        appendLog(tr("MirrorLink: describing the phone as \"%1\" from the car's next look").arg(name));
+    }
+    emit mirrorLinkProfileChanged();
+}
+
+QString Controller::mirrorLinkUuid()
+{
+    QString uuid = m_settings.value(QStringLiteral("mirrorLink/uuid")).toString();
+    if (QUuid(uuid).isNull()) {
+        uuid = QUuid::createUuid().toString().mid(1, 36); // without the braces
+        m_settings.setValue(QStringLiteral("mirrorLink/uuid"), uuid);
+        m_settings.sync();
+    }
+    return uuid;
 }
 
 QString Controller::certPath() const
@@ -1094,6 +1186,8 @@ void Controller::startSession(carfish::Transport *transport)
                                 pos);
             });
     connect(session, &carfish::Session::nightMode, m_screen, &CarScreen::setNightMode);
+    // Driving status (0 = unrestricted, i.e. parked) gates the Entertainment pane.
+    connect(session, &carfish::Session::drivingStatus, m_screen, &CarScreen::setDrivingStatus);
     // Reflect an explicit play/pause key in the car UI at once. Not
     // "play-pause": that forced the icon to "playing" on every press; the real
     // state comes from the player (MPRIS) a moment later.
@@ -1123,6 +1217,21 @@ void Controller::startSession(carfish::Transport *transport)
     });
     connect(session, &carfish::Session::microphoneData, mic, &MicReceiver::feed);
     connect(session, &carfish::Session::microphoneStopped, mic, &MicReceiver::end);
+
+    // Game sound has to follow the picture, but cars keep a long queue of
+    // media audio (a Mach-E held a second of it). While a game plays, ask the
+    // session to keep the queue short; music gets its cushion back after.
+    // CARFISH_GAME_AUDIO_MS tunes it (0 = leave the car's queue alone).
+    auto gameAudio = [this] {
+        if (!m_session)
+            return;
+        const int ms = qEnvironmentVariableIsSet("CARFISH_GAME_AUDIO_MS")
+                ? qEnvironmentVariableIntValue("CARFISH_GAME_AUDIO_MS") : 150;
+        m_session->setAudioLatencyTarget(m_games->running() && !m_games->paused() ? ms : 0);
+    };
+    connect(m_games, &DoomGame::runningChanged, m_session.data(), gameAudio);
+    connect(m_games, &DoomGame::pausedChanged, m_session.data(), gameAudio);
+    gameAudio();
 
     // Car fuel/energy level (EV battery + range) -> the map UI, for a
     // battery-at-arrival estimate alongside the ETA.
@@ -1218,6 +1327,179 @@ void Controller::startSession(carfish::Transport *transport)
     });
 }
 
+void Controller::startMirrorLink(const QString &localAddress)
+{
+    m_wirelessTarget.clear();
+    if (m_running)
+        return;
+    // No certificate here: MirrorLink has none to offer (the car shows an
+    // uncertified phone only while parked).
+    m_running = true;
+    m_mlActive = true;
+    emit runningChanged();
+    launchBackendApps();
+    appendLog(tr("MirrorLink (experimental) starting, Carfish %1").arg(version()));
+
+    if (!localAddress.isEmpty()) {
+        startMirrorLinkSession(QString(), localAddress);
+        return;
+    }
+
+    // The car is the USB host and expects a network adapter with a DHCP
+    // server behind it: the root helper rebuilds the gadget (CDC-NCM),
+    // addresses it and serves the car. Unlike Android Auto the USB changes
+    // at once, not when the car asks.
+    setState(tr("MirrorLink: switching the USB to a network"));
+    m_mlUsb = new carfish::MirrorLinkGadgetClient(this);
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::log, this, &Controller::appendLog);
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::failed, this, [this](const QString &r) {
+        appendLog(tr("MirrorLink USB bring-up failed: %1").arg(r));
+        endSession(tr("MirrorLink USB failed: %1").arg(r));
+    });
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::ready, this,
+            [this](const QString &interface, const QString &address) {
+        m_usbSwitchTimer.stop();
+        startMirrorLinkSession(interface, address);
+    });
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::carAddress, this, [this](const QString &address) {
+        appendLog(tr("MirrorLink: the car joined the USB network (%1)").arg(address));
+        // The first announcements went out before the car could hear them.
+        if (m_mlSession)
+            m_mlSession->announce();
+    });
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::usbCommand, this, [this](const QString &version) {
+        appendLog(tr("MirrorLink: the car asked for MirrorLink %1 over USB").arg(version));
+        m_usbAuto = false; // a MirrorLink car answered
+        m_usbAutoTimer.stop();
+    });
+    // Nothing on the car's side of the cable talks to the phone: no setting
+    // here can help, only another cable or USB socket. The helper's log line
+    // (it arrives through log()) says what the port looks like.
+    m_mlNoHost = false;
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::noUsbHost, this, [this] {
+        m_mlNoHost = true;
+        setState(tr("MirrorLink: the car does not answer on USB. Check the cable (it must carry data) "
+                    "and use the car's USB socket for phones"));
+    });
+    connect(m_mlUsb, &carfish::MirrorLinkGadgetClient::busState, this, [this](const QString &state) {
+        if (!m_mlNoHost || state == QLatin1String("not attached") || state == QLatin1String("suspended"))
+            return;
+        m_mlNoHost = false;
+        setState(tr("MirrorLink: the car is on the USB cable now"));
+    });
+    // The helper answers Start only with signals: one that is not running,
+    // or too old to know MirrorLink, says nothing at all.
+    m_usbSwitchTimer.setSingleShot(true);
+    m_usbSwitchTimer.setInterval(20000);
+    m_usbSwitchTimer.disconnect(this);
+    connect(&m_usbSwitchTimer, &QTimer::timeout, this, [this] {
+        appendLog(tr("MirrorLink: the USB network did not come up within 20 s. Is carfish-helper "
+                     "running and up to date? Details: devel-su journalctl -b -u carfish-helper"));
+        endSession(tr("MirrorLink: no answer from carfish-helper"));
+    });
+    m_usbSwitchTimer.start();
+    m_mlUsb->start();
+}
+
+void Controller::startMirrorLinkSession(const QString &interface, const QString &address)
+{
+    if (m_mlSession) {
+        m_mlSession->disconnect(this);
+        m_mlSession->shutdown();
+        m_mlSession->deleteLater();
+    }
+    if (!m_tileFallback && tileProvider() == QLatin1String(TileProviders::kOsmScout))
+        wakeOsmScout();
+
+    carfish::MirrorLinkSession::Config cfg;
+    cfg.interface = interface;
+    cfg.address = address;
+    cfg.friendlyName = QStringLiteral("Carfish");    // the car's application list shows it
+    cfg.manufacturer = QStringLiteral("Carfish");
+    cfg.modelName = QStringLiteral("Sailfish OS");
+    cfg.modelNumber = version();
+    cfg.uuid = mirrorLinkUuid();
+    cfg.icon = carfishIcon();
+    const QString profile = mirrorLinkProfile();
+    for (const carfish::mirrorlink::Profile &p : carfish::mirrorlink::Profile::all())
+        if (p.name == profile)
+            cfg.profile = p;
+    // The car's keyboard layout and language follow the phone's.
+    const QStringList locale = QLocale::system().name().split(QLatin1Char('_'));
+    if (locale.size() == 2 && locale.at(0).size() == 2 && locale.at(1).size() == 2) {
+        cfg.language = locale.at(0);
+        cfg.country = locale.at(1);
+    }
+
+    // The session owns the stream; the car UI renderer (m_screen) stays ours.
+    auto *session = new carfish::MirrorLinkSession(cfg, new CarScreenStream(m_screen, m_carQml), this);
+    m_mlSession = session;
+    connect(session, &carfish::MirrorLinkSession::stateChanged, this, &Controller::setState);
+    connect(session, &carfish::MirrorLinkSession::logMessage, this, &Controller::appendLog);
+    connect(session, &carfish::MirrorLinkSession::headUnitIdentified, this,
+            [this](const QString &manufacturer, const QString &model) {
+        appendLog(tr("MirrorLink: the car is %1 %2").arg(manufacturer, model).trimmed());
+    });
+    connect(session, &carfish::MirrorLinkSession::stageChanged, this,
+            [this](carfish::MirrorLinkSession::Stage stage) {
+        // Only a MirrorLink car sends its client profile: no more auto-start
+        // timeout (see startUsbAuto()).
+        if (stage >= carfish::MirrorLinkSession::ProfileSet && m_usbAuto) {
+            m_usbAuto = false;
+            m_usbAutoTimer.stop();
+        }
+    });
+    connect(session, &carfish::MirrorLinkSession::screenConnected, this, [this] {
+        appendLog(tr("MirrorLink: the car is showing the phone"));
+        m_mpris->refresh();
+    });
+    connect(session, &carfish::MirrorLinkSession::screenDisconnected, this, [this](const QString &reason) {
+        appendLog(tr("MirrorLink: the car stopped showing the phone (%1)").arg(reason));
+    });
+    connect(session, &carfish::MirrorLinkSession::blocked, this, [this](bool blocked, const QString &reason) {
+        // Expected while moving: the phone has no CCC certificate.
+        appendLog(blocked ? tr("MirrorLink: the car hides the picture: %1").arg(reason)
+                          : tr("MirrorLink: the car shows the picture again"));
+        setState(blocked ? tr("MirrorLink: the car hides the phone while driving")
+                         : tr("MirrorLink: on the car's screen"));
+    });
+
+    // Touch is in framebuffer pixels, which are the car UI's.
+    connect(session, &carfish::MirrorLinkSession::touch, m_screen,
+            [this](carfish::MirrorLinkSession::TouchAction action, const QPointF &pos) {
+                m_screen->touch(action == carfish::MirrorLinkSession::TouchDown ? CarScreen::Press
+                                : action == carfish::MirrorLinkSession::TouchUp ? CarScreen::Release
+                                                                                : CarScreen::Move,
+                                pos);
+            });
+    connect(session, &carfish::MirrorLinkSession::nightMode, m_screen, &CarScreen::setNightMode);
+    // Restricted = the car is moving; the Entertainment pane needs "parked".
+    connect(session, &carfish::MirrorLinkSession::drivingMode, m_screen,
+            [this](bool restricted) { m_screen->setDrivingStatus(restricted ? 1 : 0); });
+    // The car's media keys drive the player over MPRIS (sound is on Bluetooth).
+    connect(session, &carfish::MirrorLinkSession::mediaKey, m_mpris, &MprisController::handleMediaKey);
+    connect(session, &carfish::MirrorLinkSession::mediaKey, m_screen, [this](const QString &action) {
+        if (action == QLatin1String("play") || action == QLatin1String("pause"))
+            m_screen->setCarProperty(QStringLiteral("playing"), action == QLatin1String("play"));
+    });
+    connect(session, &carfish::MirrorLinkSession::phoneAnswer, m_phone, &PhoneManager::answer);
+    connect(session, &carfish::MirrorLinkSession::phoneReject, m_phone, &PhoneManager::hangup);
+
+    m_mpris->refresh();
+    QString error;
+    if (!session->start(&error)) {
+        appendLog(tr("MirrorLink: cannot start: %1").arg(error));
+        endSession(tr("MirrorLink: %1").arg(error));
+        return;
+    }
+    appendLog(tr("MirrorLink: waiting for the car on %1%2")
+                  .arg(address, interface.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(interface)));
+    QTimer::singleShot(8000, this, [this] {
+        if (m_mlSession)
+            m_leds->start();
+    });
+}
+
 void Controller::stop()
 {
     m_usbReconnectPending = false;
@@ -1239,6 +1521,9 @@ void Controller::startPreview(const QSize &size, int fps)
         return;
     }
     m_previewFrames = 0;
+    // Preview stills of the Entertainment pane need a "parked" car.
+    if (qEnvironmentVariableIsSet("CARFISH_PREVIEW_PARKED"))
+        m_screen->setDrivingStatus(0);
     setState(tr("Preview (%1x%2)").arg(size.width()).arg(size.height()));
     appendLog(tr("preview rendering %1 -> ~/carfish-preview.png").arg(m_carQml.toString()));
     // Once the map has had time to load, run the no-input nav self-test so the
@@ -1268,6 +1553,18 @@ void Controller::endSession(const QString &reason)
     }
     m_usbAutoTimer.stop();
     m_usbAuto = false;
+    if (m_mlSession) {
+        m_mlSession->disconnect(this);
+        m_mlSession->shutdown(); // says goodbye to the car
+        m_mlSession->deleteLater();
+        m_mlSession = nullptr;
+    }
+    if (m_mlUsb) {
+        m_mlUsb->disconnect(this);
+        m_mlUsb->stop(); // restores usb-moded / the normal USB gadget
+        m_mlUsb->deleteLater();
+        m_mlUsb = nullptr;
+    }
     if (m_session) {
         m_session->disconnect(this);
         m_session->shutdown();
@@ -1284,11 +1581,15 @@ void Controller::endSession(const QString &reason)
     }
     m_usbSwitchTimer.stop();
     m_leds->stop();
+    // No car, no game: and the next car must report "parked" afresh.
+    m_games->stop();
+    m_screen->setDrivingStatus(-1);
     if (m_usbHelper) {
         m_usbHelper->stop(); // restores usb-moded / the normal USB gadget
         m_usbHelper->deleteLater();
         m_usbHelper = nullptr;
     }
+    m_mlActive = false;
     if (m_running) {
         m_running = false;
         emit runningChanged();

@@ -410,6 +410,31 @@ Rectangle {
                     ctx.lineTo(w * 0.46, h * 0.36);
                     ctx.closePath();
                     ctx.stroke();
+                } else if (name === "games") {
+                    // a game controller: body with two grips, a d-pad, two buttons
+                    ctx.beginPath();
+                    ctx.moveTo(w * 0.32, h * 0.30);
+                    ctx.lineTo(w * 0.68, h * 0.30);
+                    ctx.quadraticCurveTo(w * 0.88, h * 0.30, w * 0.90, h * 0.58);
+                    ctx.quadraticCurveTo(w * 0.92, h * 0.80, w * 0.74, h * 0.72);
+                    ctx.lineTo(w * 0.64, h * 0.62);
+                    ctx.lineTo(w * 0.36, h * 0.62);
+                    ctx.lineTo(w * 0.26, h * 0.72);
+                    ctx.quadraticCurveTo(w * 0.08, h * 0.80, w * 0.10, h * 0.58);
+                    ctx.quadraticCurveTo(w * 0.12, h * 0.30, w * 0.32, h * 0.30);
+                    ctx.closePath();
+                    ctx.stroke();
+                    ctx.lineWidth = Math.max(2, w * 0.06);
+                    ctx.beginPath();
+                    ctx.moveTo(w * 0.24, h * 0.46); ctx.lineTo(w * 0.40, h * 0.46);
+                    ctx.moveTo(w * 0.32, h * 0.38); ctx.lineTo(w * 0.32, h * 0.54);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.arc(w * 0.62, h * 0.49, w * 0.045, 0, 2 * Math.PI);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(w * 0.72, h * 0.41, w * 0.045, 0, 2 * Math.PI);
+                    ctx.fill();
                 } else if (name === "apps") {
                     var r = w * 0.09, g = w * 0.20;
                     for (var i = 0; i < 2; i++)
@@ -584,6 +609,7 @@ Rectangle {
         ListElement { key: "maps"; icon: "maps"; tint: "#2fae6e" }
         ListElement { key: "media"; icon: "media"; tint: "#f26b3a" }
         ListElement { key: "phone"; icon: "phone"; tint: "#3b82f6" }
+        ListElement { key: "games"; icon: "games"; tint: "#7c3aed" }
     }
     function openApp(key) {
         root.activeApp = key
@@ -1650,6 +1676,24 @@ Rectangle {
             color: root.dim; font.pixelSize: root.unit * 0.035
             text: "No apps found"
         }
+    }
+
+    // ---------------------------------------------------------- entertainment
+    // Games for a parked car (GameScreen.qml). A running game gets the whole
+    // content box; DoomGame pauses it whenever this pane isn't showing.
+    onActiveAppChanged: if (typeof games !== "undefined" && games) games.setShown(root.activeApp === "games")
+    Loader {
+        id: gamesView
+        readonly property bool full: typeof games !== "undefined" && !!games && games.running
+        active: root.activeApp === "games"
+        visible: active
+        x: full ? root.cx : root.sx
+        y: full ? 0 : root.sy
+        width: full ? root.cw : root.sw
+        height: full ? root.ch : root.sh
+        // ui as an initial property: the pane never sees it undefined.
+        Component.onCompleted: setSource(Qt.resolvedUrl("GameScreen.qml"), { ui: root })
+        onStatusChanged: if (status === Loader.Error) root.mlog("games pane failed to load")
     }
 
     // Bring the phone pane forward when a call starts or arrives.
