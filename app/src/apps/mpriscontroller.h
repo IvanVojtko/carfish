@@ -26,6 +26,9 @@ class MprisController : public QObject
     Q_PROPERTY(double position READ position NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY changed)
     Q_PROPERTY(double progress READ progress NOTIFY positionChanged)
+    // The player can jump within the track (MPRIS CanSeek) and its length is
+    // known: the car's progress line is then a slider.
+    Q_PROPERTY(bool canSeek READ canSeek NOTIFY changed)
     // Whether the player offers the optional MPRIS TrackList interface (its
     // HasTrackList flag). Jolla's App Support bridge, which carries Android
     // players such as Spotify, does not, so their queue cannot be listed.
@@ -49,6 +52,7 @@ public:
     double position() const { return double(m_positionUs) / 1e6; }
     double duration() const { return double(m_lengthUs) / 1e6; }
     double progress() const { return m_lengthUs > 0 ? double(m_positionUs) / double(m_lengthUs) : 0.0; }
+    bool canSeek() const { return m_canSeek && m_lengthUs > 0; }
     QVariantList queue() const { return m_queue; }
     bool hasQueue() const { return !m_queue.isEmpty(); }
 
@@ -64,6 +68,8 @@ public:
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     Q_INVOKABLE void stop();
+    // Jump to a position in the current track (seconds from its start).
+    Q_INVOKABLE void seek(double seconds);
 
     // Route a semantic steering-wheel media action ("play-pause", "next", ...).
     void handleMediaKey(const QString &action);
@@ -101,6 +107,7 @@ private:
     QString m_title, m_artist, m_album, m_artUrl;
     qint64 m_positionUs = 0;  // current position, microseconds
     qint64 m_lengthUs = 0;    // track length (mpris:length), microseconds
+    bool m_canSeek = false;   // the player's MPRIS CanSeek
     QTimer m_posTimer;        // ticks Position while playing
     QTimer m_stateTimer;      // safety net for players that skip PropertiesChanged
     QString m_trackId;        // mpris:trackid of the current track (queue highlight)

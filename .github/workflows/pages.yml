@@ -1,0 +1,54 @@
+name: Design page
+
+# Publishes docs/ (the car screen's design reference, docs/car-ui) to GitHub
+# Pages on every push to main.
+#
+# The page's text and layout come from app/tools/shots/designpage.py and are
+# rebuilt here around the images checked in under docs/car-ui/img. The stills
+# themselves are not made here: rendering them needs the Sailfish emulator
+# (see app/tools/shots/carshots.sh), so new stills are made by hand and
+# committed.
+#
+# Needs Settings -> Pages -> Source set to "GitHub Actions".
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push replaces one still waiting.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rebuild the page
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 app/tools/shots/designpage.py --from-images docs/car-ui
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload docs/
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

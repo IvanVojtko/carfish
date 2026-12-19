@@ -87,6 +87,7 @@ QVariantList AppRegistry::toVariantList() const
         m[QStringLiteral("id")] = e.id;
         m[QStringLiteral("name")] = e.name;
         m[QStringLiteral("android")] = e.android;
+        m[QStringLiteral("icon")] = e.icon;
         m[QStringLiteral("categories")] = e.categories;
         list.append(m);
     }

@@ -1,0 +1,239 @@
+import QtQuick 2.6
+import Sailfish.Silica 1.0
+
+// Car-side settings as Silica switches and sliders. Values live on carScreen
+// (the Controller saves them): driving side mirrors the layout, day / night
+// forces a colour scheme or follows the car's light sensor.
+CarPane {
+    id: pane
+    title: "Settings"
+    // Which build is running, for bug reports from the car.
+    description: pane.ok && carScreen.appVersion ? "Carfish " + carScreen.appVersion : ""
+
+    readonly property bool ok: !!pane.car && pane.car.hasCar
+    readonly property var lights: pane.car ? pane.car.ledsSrc : null
+    // Ambient lights: only when a Bluetooth LED kit (LEDCAR-/LEDBLE-) was
+    // found nearby during this session. Static colour, brightness and on/off;
+    // the kit reports nothing back, so the controls show the last values set
+    // from here.
+    readonly property bool haveLights: !!pane.lights && pane.lights.found
+    function current(key) {
+        if (!pane.ok) return ""
+        if (key === "side") return carScreen.rightHandDrive ? "rhd" : "lhd"
+        return carScreen.themeMode
+    }
+    function pick(key, v) {
+        if (!pane.ok) return
+        if (key === "side") carScreen.rightHandDrive = (v === "rhd")
+        else carScreen.themeMode = v
+    }
+
+    SilicaFlickable {
+        id: flick
+        anchors.fill: parent
+        contentHeight: flow.height + Theme.paddingLarge
+        clip: true
+        // Wide screens: the layout and the look left, speed and the ambient
+        // lights right; narrow ones stack them.
+        readonly property bool twoCols: flick.width > Theme.itemSizeHuge * 5
+        readonly property real colW: flick.twoCols ? Math.floor(flick.width / 2) : flick.width
+
+        Flow {
+            id: flow
+            width: flick.width
+
+            Column {
+                width: flick.colW
+                Repeater {
+                    model: [
+                        { key: "side", title: "Driving side",
+                          opts: [ { v: "lhd", label: "Left-hand drive",
+                                    sub: "The menu and map buttons on the left" },
+                                  { v: "rhd", label: "Right-hand drive",
+                                    sub: "The menu and map buttons on the right" } ] },
+                        { key: "theme", title: "Day / night",
+                          opts: [ { v: "auto", label: "Automatic",
+                                    sub: "Follows the car's light sensor" },
+                                  { v: "day", label: "Day", sub: "" },
+                                  { v: "night", label: "Night", sub: "" } ] }
+                    ]
+                    Column {
+                        width: parent.width
+                        readonly property var sec: modelData
+                        SectionHeader { text: sec.title }
+                        Repeater {
+                            model: sec.opts
+                            CarSwitch {
+                                objectName: "opt-" + modelData.v
+                                automaticCheck: false
+                                checked: pane.current(sec.key) === modelData.v
+                                text: modelData.label
+                                description: modelData.v === "auto" && checked
+                                             ? modelData.sub + " (now " + (pane.car.night ? "night" : "day") + ")"
+                                             : modelData.sub
+                                onClicked: pane.pick(sec.key, modelData.v)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column {
+                id: lightsCol
+                width: flick.colW
+                readonly property real margin: Theme.horizontalPageMargin
+
+                // The size of everything on the car screen, against what the
+                // car's own density gives. Applied when the finger lifts:
+                // the slider is part of what changes size.
+                SectionHeader { text: "Size" }
+                CarSlider {
+                    id: sizeSlider
+                    objectName: "uiScale"
+                    width: parent.width
+                    leftMargin: lightsCol.margin + Theme.paddingLarge
+                    rightMargin: lightsCol.margin + Theme.paddingLarge
+                    minimumValue: 80; maximumValue: 130; stepSize: 5
+                    valueText: Math.round(value) + "%"
+                    label: "Text and buttons on this screen"
+                    property bool following: false
+                    readonly property int shown: pane.ok && carScreen.uiScale !== undefined ? carScreen.uiScale : 100
+                    function follow() { following = true; value = shown; following = false }
+                    onShownChanged: if (!pressed) follow()
+                    Component.onCompleted: follow()
+                    onPressedChanged: if (!pressed && pane.ok && Math.round(value) !== shown)
+                                          carScreen.uiScale = Math.round(value)
+                }
+
+                // Some countries enforce limits with a tolerance: how far
+                // over a posted limit the speed may go before it turns red.
+                SectionHeader { text: "Speed limit" }
+                CarSlider {
+                    id: toleranceSlider
+                    objectName: "speedTolerance"
+                    width: parent.width
+                    leftMargin: lightsCol.margin + Theme.paddingLarge
+                    rightMargin: lightsCol.margin + Theme.paddingLarge
+                    minimumValue: 0; maximumValue: 20; stepSize: 1
+                    valueText: Math.round(value) > 0 ? "+" + Math.round(value) + " km/h" : "None"
+                    label: "Tolerance before the speed turns red"
+                    property bool following: false
+                    readonly property int shown: pane.ok && carScreen.speedTolerance !== undefined
+                                                 ? carScreen.speedTolerance : 0
+                    function follow() { following = true; value = shown; following = false }
+                    onShownChanged: if (!pressed) follow()
+                    Component.onCompleted: follow()
+                    onValueChanged: if (!following && pane.ok) carScreen.speedTolerance = Math.round(value)
+                }
+
+                SectionHeader { text: "Ambient lights"; visible: pane.haveLights }
+                CarSwitch {
+                    objectName: "lightsOn"
+                    visible: pane.haveLights
+                    automaticCheck: false
+                    checked: pane.haveLights && pane.lights.on
+                    text: "Lights on"
+                    description: !pane.haveLights ? "" : pane.lights.name + " · "
+                                 + (pane.lights.state === "connected" ? "connected"
+                                    : pane.lights.state === "connecting" ? "connecting…" : "not connected")
+                    onClicked: pane.lights.setOn(!pane.lights.on)
+                }
+                // preset colours: Silica's colour grid, in one row
+                Item {
+                    visible: pane.haveLights
+                    width: parent.width
+                    height: swatches.height + Theme.paddingMedium
+                    ColorPicker {
+                        id: swatches
+                        x: lightsCol.margin
+                        width: parent.width - lightsCol.margin * 2
+                        columns: colors.length
+                        colors: [ "#ff0000", "#ff7a00", "#ffd400", "#00e04b", "#00d5ff",
+                                  "#0050ff", "#8a2be2", "#ff2d95", "#ffffff" ]
+                        onColorClicked: pane.lights.setColor(color)
+                    }
+                    // the colour that is on
+                    Rectangle {
+                        readonly property int at: {
+                            if (!pane.haveLights) return -1
+                            var c = String(pane.lights.color).toLowerCase()
+                            for (var i = 0; i < swatches.colors.length; i++)
+                                if (swatches.colors[i] === c) return i
+                            return -1
+                        }
+                        visible: at >= 0
+                        width: swatches.width / swatches.columns; height: width
+                        x: swatches.x + at * width; y: swatches.y
+                        color: "transparent"
+                        border.width: Math.max(2, Math.round(Theme.paddingSmall / 2))
+                        border.color: pane.car ? pane.car.pal.primaryColor : "white"
+                    }
+                }
+                // any hue: drag along the rainbow
+                Item {
+                    visible: pane.haveLights
+                    width: parent.width
+                    height: hueSlider.height
+                    Item {   // the rainbow, behind the slider's groove
+                        x: hueSlider.leftMargin
+                        y: Math.round(hueSlider.height * 0.36)
+                        width: parent.width - hueSlider.leftMargin - hueSlider.rightMargin
+                        height: Theme.paddingSmall
+                        opacity: 0.85
+                        // QtQuick 2.6 gradients run top to bottom: a tall
+                        // strip laid on its side.
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.height; height: parent.width
+                            rotation: -90
+                            radius: width / 2
+                            gradient: Gradient {
+                                GradientStop { position: 0 / 6; color: Qt.hsla(0 / 6, 1, 0.5, 1) }
+                                GradientStop { position: 1 / 6; color: Qt.hsla(1 / 6, 1, 0.5, 1) }
+                                GradientStop { position: 2 / 6; color: Qt.hsla(2 / 6, 1, 0.5, 1) }
+                                GradientStop { position: 3 / 6; color: Qt.hsla(3 / 6, 1, 0.5, 1) }
+                                GradientStop { position: 4 / 6; color: Qt.hsla(4 / 6, 1, 0.5, 1) }
+                                GradientStop { position: 5 / 6; color: Qt.hsla(5 / 6, 1, 0.5, 1) }
+                                GradientStop { position: 6 / 6; color: Qt.hsla(0.999, 1, 0.5, 1) }
+                            }
+                        }
+                    }
+                    CarSlider {
+                        id: hueSlider
+                        width: parent.width
+                        leftMargin: lightsCol.margin + Theme.paddingLarge
+                        rightMargin: lightsCol.margin + Theme.paddingLarge
+                        minimumValue: 0; maximumValue: 0.999
+                        label: "Colour"
+                        // The slider shows the lights' hue, and sets it when
+                        // moved by hand (not when it follows the lights).
+                        property bool following: false
+                        readonly property real shown: pane.haveLights ? Math.max(0, pane.car.hueOf(pane.lights.color)) : 0
+                        function follow() { following = true; value = shown; following = false }
+                        onShownChanged: if (!pressed) follow()
+                        Component.onCompleted: follow()
+                        onValueChanged: if (!following && pane.haveLights) pane.lights.setColor(Qt.hsla(value, 1, 0.5, 1))
+                    }
+                }
+                CarSlider {
+                    id: brightSlider
+                    visible: pane.haveLights
+                    objectName: "brightness"
+                    width: parent.width
+                    leftMargin: lightsCol.margin + Theme.paddingLarge
+                    rightMargin: lightsCol.margin + Theme.paddingLarge
+                    minimumValue: 1; maximumValue: 100; stepSize: 1
+                    valueText: Math.round(value) + "%"
+                    label: "Brightness"
+                    property bool following: false
+                    readonly property int shown: pane.haveLights ? pane.lights.brightness : 1
+                    function follow() { following = true; value = shown; following = false }
+                    onShownChanged: if (!pressed) follow()
+                    Component.onCompleted: follow()
+                    onValueChanged: if (!following && pane.haveLights) pane.lights.setBrightness(Math.round(value))
+                }
+            }
+        }
+        VerticalScrollDecorator {}
+    }
+}

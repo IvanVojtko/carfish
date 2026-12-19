@@ -45,6 +45,9 @@ static int runHeadless(QGuiApplication &app)
     p.addOption({ QStringLiteral("preview-size"),
                   QStringLiteral("Preview resolution, e.g. 800x480 (default 1920x1080)."),
                   QStringLiteral("WxH") });
+    p.addOption({ QStringLiteral("preview-dpi"),
+                  QStringLiteral("The density a head unit would report for the preview, e.g. 160 (default: none)."),
+                  QStringLiteral("dpi") });
     p.process(app);
 
     QQmlEngine engine;
@@ -68,7 +71,7 @@ static int runHeadless(QGuiApplication &app)
             if (wh.size() == 2 && wh[0].toInt() > 0 && wh[1].toInt() > 0)
                 size = QSize(wh[0].toInt(), wh[1].toInt());
         }
-        controller.startPreview(size);
+        controller.startPreview(size, 5, p.value(QStringLiteral("preview-dpi")).toInt());
         return app.exec();
     }
 

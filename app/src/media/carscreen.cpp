@@ -5,6 +5,7 @@
 #include "navbridge.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QLoggingCategory>
 #include <QMouseEvent>
 #include <QOffscreenSurface>
@@ -40,9 +41,15 @@ QString CarScreen::appVersion() const
 }
 
 bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *error,
-                      const QRect &contentRect, const QMargins &contentInsets)
+                      const QRect &contentRect, const QMargins &contentInsets, int density)
 {
     stop();
+    // Before the scene is created: it reads this when it lays itself out.
+    density = density > 0 ? qBound(60, density, 640) : 0;
+    if (m_density != density) {
+        m_density = density;
+        emit densityChanged();
+    }
 
     QSurfaceFormat format;
     if (QOpenGLContext::openGLModuleType() == QOpenGLContext::LibGLES)
@@ -97,7 +104,7 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
     setLayout(contentRect, contentInsets);
 
     m_frameTimer.start(1000 / qMax(1, fps));
-    qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps";
+    qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps" << m_density << "dpi";
     return true;
 }
 
@@ -267,6 +274,24 @@ void CarScreen::setRightHandDrive(bool on)
     emit rightHandDriveChanged();
 }
 
+void CarScreen::setUiScale(int percent)
+{
+    percent = qBound(70, percent, 150);
+    if (m_uiScale == percent)
+        return;
+    m_uiScale = percent;
+    emit uiScaleChanged();
+}
+
+void CarScreen::setSpeedTolerance(int kmh)
+{
+    kmh = qBound(0, kmh, 30);
+    if (m_speedTolerance == kmh)
+        return;
+    m_speedTolerance = kmh;
+    emit speedToleranceChanged();
+}
+
 void CarScreen::setTrafficKey(const QString &key)
 {
     if (m_trafficKey == key)
@@ -406,7 +431,44 @@ void CarScreen::render()
     m_renderControl->render();
     m_context->functions()->glFlush();
     // toImage() returns ARGB32 premultiplied on GLES; the encoder wants RGBA.
-    emit frameReady(m_fbo->toImage().convertToFormat(QImage::Format_RGBA8888));
+    const QImage frame = m_fbo->toImage().convertToFormat(QImage::Format_RGBA8888);
+    if (!m_snapshotName.isEmpty() && --m_snapshotWait <= 0) {
+        const QString dir = QDir::homePath() + QStringLiteral("/carfish-shots");
+        QDir().mkpath(dir);
+        const QString path = dir + QLatin1Char('/') + m_snapshotName + QStringLiteral(".png");
+        const bool ok = frame.save(path, "PNG");
+        emit logMessage(QStringLiteral("snapshot %1 %2").arg(path, ok ? QStringLiteral("saved") : QStringLiteral("FAILED")));
+        const QString name = m_snapshotName;
+        m_snapshotName.clear();
+        emit snapshotSaved(name);
+    }
+    emit frameReady(frame);
+}
+
+void CarScreen::snapshot(const QString &name)
+{
+    if (!m_previewTools)
+        return;
+    // A file name only: letters, digits, '-', '_' and '.'.
+    QString clean;
+    for (const QChar c : name)
+        if (c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_') || c == QLatin1Char('.'))
+            clean += c;
+    while (clean.startsWith(QLatin1Char('.')))
+        clean.remove(0, 1);
+    if (clean.isEmpty())
+        return;
+    m_snapshotName = clean;
+    m_snapshotWait = 2; // let the scene's last change reach the screen
+}
+
+void CarScreen::tap(qreal x, qreal y)
+{
+    if (!m_previewTools)
+        return;
+    const QPointF pos(x, y);
+    touch(Press, pos);
+    QTimer::singleShot(120, this, [this, pos] { touch(Release, pos); });
 }
 
 void CarScreen::touch(TouchAction action, const QPointF &pos)

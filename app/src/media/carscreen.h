@@ -36,6 +36,19 @@ class CarScreen : public QObject
     // Right-hand drive: the car UI mirrors (nav rail and map controls on the
     // right, the driver's side). Set on the car's Settings screen.
     Q_PROPERTY(bool rightHandDrive READ rightHandDrive WRITE setRightHandDrive NOTIFY rightHandDriveChanged)
+    // The head unit's screen density (dpi) as it reported it for the chosen
+    // video mode; 0 = not known (MirrorLink, a preview without one). The car
+    // QML sizes itself from it, so text and touch targets come out the same
+    // physical size on every car.
+    Q_PROPERTY(int density READ density NOTIFY densityChanged)
+    // The user's own size for the car UI, in percent of what the density
+    // gives (car Settings screen, persisted by the Controller): for a head
+    // unit whose density makes everything too small or too large.
+    Q_PROPERTY(int uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
+    // How far over a posted limit (km/h) the speed may go before the car
+    // screen marks it: some countries enforce limits with a tolerance. Set on
+    // the car's Settings screen, persisted by the Controller.
+    Q_PROPERTY(int speedTolerance READ speedTolerance WRITE setSpeedTolerance NOTIFY speedToleranceChanged)
     // Live traffic overlay (TomTom). The key is user-supplied (phone settings);
     // the toggle is flipped from a button on the car map and persisted by the
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
@@ -92,7 +105,9 @@ public:
     // contentInsets: strips inside it the head unit draws over (its own status
     // bar, rounded corners); the UI is laid out clear of them.
     bool start(const QUrl &qml, const QSize &size, int fps, QString *error,
-               const QRect &contentRect = QRect(), const QMargins &contentInsets = QMargins());
+               const QRect &contentRect = QRect(), const QMargins &contentInsets = QMargins(),
+               int density = 0);
+    int density() const { return m_density; }
     // The head unit changed the layout mid-stream: move the UI, keep everything else.
     void setLayout(const QRect &contentRect, const QMargins &contentInsets);
     void stop();
@@ -104,6 +119,10 @@ public:
     void setThemeMode(const QString &mode);
     bool rightHandDrive() const { return m_rightHandDrive; }
     void setRightHandDrive(bool on);
+    int uiScale() const { return m_uiScale; }
+    void setUiScale(int percent);
+    int speedTolerance() const { return m_speedTolerance; }
+    void setSpeedTolerance(int kmh);
 
     QString trafficKey() const { return m_trafficKey; }
     void setTrafficKey(const QString &key);
@@ -169,6 +188,13 @@ public:
     // Set a property on the car QML root (e.g. "playing"); no-op if not running.
     void setCarProperty(const QString &name, const QVariant &value);
 
+    // Preview only (no car): a test scene saves the frame after next as
+    // ~/carfish-shots/<name>.png, and taps the UI where a finger would
+    // (frame pixels). Both do nothing in a session with a car.
+    void setPreviewTools(bool on) { m_previewTools = on; }
+    Q_INVOKABLE void snapshot(const QString &name);
+    Q_INVOKABLE void tap(qreal x, qreal y);
+
     // Let the car QML write a line to the device's durable log (carScreen.log),
     // so diagnostics from the map/UI survive next to the session log.
     Q_INVOKABLE void log(const QString &line) { emit logMessage(line); }
@@ -185,6 +211,9 @@ signals:
     void nightModeChanged();
     void themeModeChanged();
     void rightHandDriveChanged();
+    void speedToleranceChanged();
+    void uiScaleChanged();
+    void densityChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void tileUrlChanged();
@@ -196,6 +225,7 @@ signals:
     void energyChanged();
     void parkedChanged();
     void logMessage(const QString &line);
+    void snapshotSaved(const QString &name); // preview only: the still is on disk
 
 private:
     void render();
@@ -210,6 +240,9 @@ private:
     QQmlComponent *m_component = nullptr;
     QQuickItem *m_root = nullptr;
     bool m_calibrating = false;
+    bool m_previewTools = false;
+    QString m_snapshotName;                // the still to save, "" = none
+    int m_snapshotWait = 0;                // frames to let pass before it
     QRect m_visible;                       // the visible area, in frame pixels
     QQmlComponent *m_overlayComponent = nullptr;
     QQuickItem *m_overlay = nullptr;       // calibration marks, above m_root
@@ -217,6 +250,9 @@ private:
     bool m_nightMode = false;        // sensor value
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
+    int m_speedTolerance = 0;
+    int m_uiScale = 100;
+    int m_density = 0;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
     TileSource m_tiles;

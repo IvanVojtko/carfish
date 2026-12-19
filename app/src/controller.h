@@ -196,7 +196,7 @@ public:
     // Render the car UI off-car and dump frames to ~/carfish-preview.png,
     // so the projected screen (map etc.) can be inspected on the desk without a
     // head unit. No transport, no session, no credentials needed.
-    Q_INVOKABLE void startPreview(const QSize &size = QSize(1920, 1080), int fps = 5);
+    Q_INVOKABLE void startPreview(const QSize &size = QSize(1920, 1080), int fps = 5, int density = 0);
     Q_INVOKABLE void refreshCertStatus();
     Q_INVOKABLE void refreshApps();
     Q_INVOKABLE QString appName(const QString &id) const;

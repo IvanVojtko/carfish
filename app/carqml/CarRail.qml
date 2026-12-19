@@ -1,0 +1,124 @@
+import QtQuick 2.6
+import Sailfish.Silica 1.0
+
+// The navigation rail: a panel docked at the driver's edge (along the bottom
+// on a tall screen) with the time, the main apps, then the app launcher and
+// settings at the far end. The open app is marked the Silica way: its icon in
+// the highlight colour over a wash, with a glowing bar at the screen edge.
+Item {
+    id: rail
+    property var car
+    readonly property bool vertical: rail.car ? rail.car.landscape : true
+    readonly property bool mirrored: rail.car ? rail.car.rhd : false
+
+    readonly property var mainApps: [
+        { key: "maps", icon: "image://theme/icon-m-location" },
+        { key: "media", icon: "image://theme/icon-m-media-songs" },
+        { key: "phone", icon: "image://theme/icon-m-call" },
+        { key: "games", icon: "image://theme/icon-m-game-controller" }
+    ]
+    readonly property var endApps: [
+        { key: "apps", icon: "image://theme/icon-m-add-to-grid" },
+        { key: "settings", icon: "image://theme/icon-m-setting" }
+    ]
+    readonly property int count: mainApps.length + endApps.length
+    // The clock's share of the rail, then equal cells for the buttons.
+    readonly property real clockL: vertical ? Theme.itemSizeSmall : Theme.itemSizeLarge
+    readonly property real cell: Math.floor(Math.min(vertical ? Theme.itemSizeSmall + Theme.paddingSmall
+                                                              : Theme.itemSizeMedium,
+                                                     ((vertical ? height : width) - clockL) / (count + 0.3)))
+
+    Rectangle {
+        anchors.fill: parent
+        color: rail.car ? rail.car.glassDocked : "black"
+    }
+    // A hairline where the rail meets the map or a pane.
+    Rectangle {
+        color: rail.car ? rail.car.hairline : "transparent"
+        x: rail.vertical && !rail.mirrored ? parent.width - width : 0
+        y: 0
+        width: rail.vertical ? Math.max(1, Math.round(Theme.pixelRatio)) : parent.width
+        height: rail.vertical ? parent.height : Math.max(1, Math.round(Theme.pixelRatio))
+    }
+
+    // The time (the head unit often has its own, but it may be hidden).
+    Label {
+        id: clock
+        property date now: new Date()
+        Timer { interval: 10000; running: true; repeat: true; onTriggered: clock.now = new Date() }
+        x: rail.vertical ? (parent.width - width) / 2
+                         : (rail.mirrored ? parent.width - rail.clockL : 0) + (rail.clockL - width) / 2
+        y: rail.vertical ? (rail.clockL - height) / 2 : (parent.height - height) / 2
+        font.pixelSize: Theme.fontSizeMedium
+        text: Qt.formatTime(now, "H:mm")
+    }
+
+    Component {
+        id: railButton
+        BackgroundItem {
+            id: rb
+            property string key: ""
+            objectName: "rail-" + key
+            property string source: ""
+            readonly property bool active: !!rail.car && rail.car.activeApp === key
+            width: rail.vertical ? rail.width : rail.cell
+            height: rail.vertical ? rail.cell : rail.height
+            _screenMargin: 0
+            onClicked: rail.car.openApp(key)
+
+            // The wash fades away from the screen edge.
+            Rectangle {
+                visible: rb.active
+                anchors.centerIn: parent
+                width: rail.vertical ? parent.height : parent.width
+                height: rail.vertical ? parent.width : parent.height
+                rotation: rail.vertical ? (rail.mirrored ? -90 : 90) : 0
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Theme.rgba(rail.car.pal.highlightBackgroundColor, 0.0) }
+                    GradientStop { position: 1.0; color: Theme.rgba(rail.car.pal.highlightBackgroundColor, 0.4) }
+                }
+            }
+            // The glowing bar at the screen edge.
+            Rectangle {
+                visible: rb.active
+                color: rail.car.hl
+                width: rail.vertical ? Theme.paddingSmall : parent.width * 0.5
+                height: rail.vertical ? parent.height * 0.5 : Theme.paddingSmall
+                radius: Math.min(width, height) / 2
+                x: rail.vertical ? (rail.mirrored ? parent.width - width : 0) : (parent.width - width) / 2
+                y: rail.vertical ? (parent.height - height) / 2 : parent.height - height
+            }
+            Icon {
+                anchors.centerIn: parent
+                width: Theme.iconSizeMedium * 0.85; height: width
+                source: rb.source
+                highlighted: rb.active || rb.highlighted
+            }
+        }
+    }
+
+    // Main apps after the clock; on a bottom rail with right-hand drive the
+    // order runs from the driver's side too.
+    Repeater {
+        model: rail.mainApps
+        Loader {
+            sourceComponent: railButton
+            x: rail.vertical ? 0
+                             : (rail.mirrored ? rail.width - rail.clockL - (index + 1) * rail.cell
+                                              : rail.clockL + index * rail.cell)
+            y: rail.vertical ? rail.clockL + index * rail.cell : 0
+            onLoaded: { item.key = modelData.key; item.source = modelData.icon }
+        }
+    }
+    Repeater {
+        model: rail.endApps
+        Loader {
+            sourceComponent: railButton
+            x: rail.vertical ? 0
+                             : (rail.mirrored ? (rail.endApps.length - 1 - index) * rail.cell
+                                              : rail.width - (rail.endApps.length - index) * rail.cell)
+            y: rail.vertical ? rail.height - (rail.endApps.length - index) * rail.cell : 0
+            onLoaded: { item.key = modelData.key; item.source = modelData.icon }
+        }
+    }
+}

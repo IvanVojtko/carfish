@@ -180,6 +180,16 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("rightHandDrive"), m_screen->rightHandDrive());
         m_settings.sync();
     });
+    m_screen->setUiScale(m_settings.value(QStringLiteral("uiScale"), 100).toInt());
+    connect(m_screen, &CarScreen::uiScaleChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("uiScale"), m_screen->uiScale());
+        m_settings.sync();
+    });
+    m_screen->setSpeedTolerance(m_settings.value(QStringLiteral("speedTolerance"), 0).toInt());
+    connect(m_screen, &CarScreen::speedToleranceChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("speedTolerance"), m_screen->speedTolerance());
+        m_settings.sync();
+    });
     m_screen->setEvCapacityKwh(batteryCapacityKwh());
     m_screenCar = m_settings.value(QStringLiteral("carScreen/last")).toString();
     // Saved places (Home/Work + recent destinations) for the car's search screen.
@@ -1508,7 +1518,7 @@ void Controller::stop()
     endSession(tr("stopped"));
 }
 
-void Controller::startPreview(const QSize &size, int fps)
+void Controller::startPreview(const QSize &size, int fps, int density)
 {
     // Render the car UI headlessly and save frames to a PNG so the projected
     // screen can be checked on the desk (no head unit required). Handy for
@@ -1516,11 +1526,12 @@ void Controller::startPreview(const QSize &size, int fps)
     QString error;
     connect(m_screen, &CarScreen::frameReady, this, &Controller::savePreviewFrame,
             Qt::UniqueConnection);
-    if (!m_screen->start(m_carQml, size, fps, &error)) {
+    if (!m_screen->start(m_carQml, size, fps, &error, QRect(), QMargins(), density)) {
         appendLog(tr("preview failed: %1").arg(error));
         return;
     }
     m_previewFrames = 0;
+    m_screen->setPreviewTools(true); // carScreen.snapshot() / tap() for test scenes
     // Preview stills of the Entertainment pane need a "parked" car.
     if (qEnvironmentVariableIsSet("CARFISH_PREVIEW_PARKED"))
         m_screen->setDrivingStatus(0);
