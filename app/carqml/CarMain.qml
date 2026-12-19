@@ -258,7 +258,9 @@ Rectangle {
     // cards' edges: those change with the text.
     readonly property real carFx: !root.navigating ? 0.5 : (root.rhd ? 0.32 : 0.68)
     // In 3D it sits near the bottom: the view is the road ahead.
-    readonly property real carFy: root.navMap && root.navMap._tilted ? 0.78
+    // On a narrow map the trip card fills the lower part: the car moves up.
+    readonly property real carFy: mapChrome.tripStacked ? (root.navMap && root.navMap._tilted ? 0.45 : 0.36)
+                                  : root.navMap && root.navMap._tilted ? 0.78
                                   : (root.navigating && root.navMap && root.navMap.headingUp ? 0.64 : 0.5)
     Binding { target: realMap.item; property: "focusX"; when: realMap.status === Loader.Ready
               value: Math.round((root.freeX + root.freeW * root.carFx) * root.carScale - root.width / 2) }
@@ -298,6 +300,7 @@ Rectangle {
         }
 
         MapChrome {
+            id: mapChrome
             car: root
             visible: root.onDash && !root.searching && !root.showQueue
             x: root.freeX; y: root.freeY; width: root.freeW; height: root.freeH

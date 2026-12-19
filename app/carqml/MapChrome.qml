@@ -11,6 +11,9 @@ Item {
     readonly property var map: chrome.car ? chrome.car.navMap : null
     readonly property bool nav: chrome.car ? chrome.car.navigating : false
     readonly property bool mirrored: chrome.car ? chrome.car.rhd : false
+    // The trip card had to go above the speed chip (a narrow map): CarMain
+    // then keeps the car in the gap between the turn card and the trip card.
+    readonly property bool tripStacked: tripCard.visible && tripCard.stacked
 
     readonly property real gap: Math.round(Theme.paddingLarge * 0.75)
     // The map credit runs along the bottom, at the far side. Where a card
@@ -427,10 +430,15 @@ Item {
         id: tripCard
         visible: chrome.nav
         x: chrome.cardX(width)
-        y: chrome.height - height - chrome.bottomGap
-        width: Math.min(chrome.cardMaxW - (speedChip.visible ? speedChip.width + chrome.gap : 0),
-                        Math.max(tripBtns.width + Theme.paddingMedium * 2,
-                                 tripInfo.width + Theme.paddingLarge * 2))
+        // Beside the speed chip when both fit along the bottom (most
+        // screens); on a narrow map the card sits above the chip instead.
+        readonly property real natural: Math.max(tripBtns.width + Theme.paddingMedium * 2,
+                                                 tripInfo.width + Theme.paddingLarge * 2)
+        readonly property bool stacked: speedChip.visible
+                                        && natural > chrome.cardMaxW - speedChip.width - chrome.gap
+        y: stacked ? speedChip.y - height - Theme.paddingMedium
+                   : chrome.height - height - chrome.bottomGap
+        width: Math.min(chrome.cardMaxW, natural)
         height: tripInfo.height + tripBtns.height + Theme.paddingMedium * 2
         radius: chrome.cardRadius
         color: chrome.car ? chrome.car.glass : "transparent"
