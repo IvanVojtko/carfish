@@ -174,7 +174,7 @@ Android Auto protocol 1.0, wired) unless noted.
 | Wireless bring-up (RFCOMM + WPP + Wi‑Fi join + TCP) | ✅ working on car |
 | AAP (TLS, auth, discovery, channels) | ✅ working on car |
 | H.264 video (bundled openh264) | ✅ working on car |
-| Hardware H.264 encoder (default where the phone has one) | ⚙️ works against the test head unit, no car yet |
+| Hardware H.264 encoder (default where the phone has one) | ✅ working on car (Hyundai, wired) |
 | Touch input mapping | ✅ working on car |
 | Media audio to car (follows the playing sink) | ✅ working on car |
 | Media buttons + metadata (MPRIS) | ✅ working (verified live) |
