@@ -40,6 +40,19 @@ Page {
                 }
             }
 
+            // A destination typed on the phone goes to the car screen.
+            ValueButton {
+                readonly property var sent: controller.sentDestination
+                readonly property bool waiting: sent.label !== undefined
+                label: qsTr("Destination")
+                value: waiting ? String(sent.label).split(",")[0] : qsTr("Search on the phone")
+                description: waiting
+                             ? (controller.running ? qsTr("Waiting for the car screen.")
+                                                   : qsTr("Opens on the car screen when a car connects."))
+                             : qsTr("Type it with the phone's keyboard: the car screen shows the routes there.")
+                onClicked: pageStack.push(Qt.resolvedUrl("DestinationPage.qml"))
+            }
+
             ComboBox {
                 id: protocolBox
                 // 0 Android Auto, 1 MirrorLink: controller.protocol. 2 CarPlay
@@ -182,15 +195,6 @@ Page {
                 onClicked: pageStack.push(Qt.resolvedUrl("CarScreenPage.qml"))
             }
 
-            TextField {
-                width: parent.width
-                visible: protocolBox.androidAuto
-                enabled: !controller.running
-                label: qsTr("Certificate chain (PEM)")
-                text: controller.certPath
-                onTextChanged: controller.certPath = text
-            }
-
             TextSwitch {
                 visible: protocolBox.androidAuto
                 enabled: controller.hwEncoderPossible && !controller.running && !controller.hwEncoderTesting
@@ -208,6 +212,15 @@ Page {
                                         + "Carfish goes back to its own encoder and switches this off; "
                                         + "switching it on again tries it first.")
                 onClicked: controller.hwEncoder = !controller.hwEncoder
+            }
+
+            TextField {
+                width: parent.width
+                visible: protocolBox.androidAuto
+                enabled: !controller.running
+                label: qsTr("Certificate chain (PEM)")
+                text: controller.certPath
+                onTextChanged: controller.certPath = text
             }
 
             TextField {

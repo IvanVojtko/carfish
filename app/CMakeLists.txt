@@ -235,7 +235,7 @@ install(TARGETS carfish RUNTIME DESTINATION bin)
 install(DIRECTORY qml DESTINATION share/carfish)
 install(DIRECTORY carqml DESTINATION share/carfish)
 install(DIRECTORY config DESTINATION share/carfish USE_SOURCE_PERMISSIONS)
-install(FILES carfish.desktop DESTINATION share/applications)
+install(FILES carfish.desktop carfish-open-url.desktop DESTINATION share/applications)
 foreach(size 86x86 108x108 128x128 172x172)
     install(FILES icons/${size}/carfish.png DESTINATION share/icons/hicolor/${size}/apps)
 endforeach()
@@ -243,6 +243,7 @@ endforeach()
 add_custom_target(distfiles
     SOURCES
         carfish.desktop
+        carfish-open-url.desktop
         rpm/carfish.spec
 )
 

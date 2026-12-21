@@ -210,6 +210,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("speedTolerance"), m_screen->speedTolerance());
         m_settings.sync();
     });
+    m_screen->setRouteAvoid(m_settings.value(QStringLiteral("routeAvoid")).toString());
+    connect(m_screen, &CarScreen::routeAvoidChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("routeAvoid"), m_screen->routeAvoid());
+        m_settings.sync();
+    });
     m_screen->setEvCapacityKwh(batteryCapacityKwh());
     m_screenCar = m_settings.value(QStringLiteral("carScreen/last")).toString();
     // Saved places (Home/Work + recent destinations) for the car's search screen.
@@ -219,6 +224,29 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("places"), m_screen->places());
         m_settings.setValue(QStringLiteral("recentPlaces"), m_screen->recentPlaces());
         m_settings.sync();
+        emit placesChanged();
+    });
+    // A destination sent from the phone waits for a car screen: for two
+    // hours, also across a restart.
+    {
+        const QVariantMap d = m_settings.value(QStringLiteral("sentDestination")).toMap();
+        const qint64 at = m_settings.value(QStringLiteral("sentDestinationAt")).toLongLong();
+        if (!d.isEmpty() && QDateTime::currentMSecsSinceEpoch() - at < 2 * 3600 * 1000)
+            m_screen->sendDestination(d.value(QStringLiteral("label")).toString(),
+                                      d.value(QStringLiteral("lat")).toDouble(),
+                                      d.value(QStringLiteral("lon")).toDouble());
+    }
+    connect(m_screen, &CarScreen::sentDestinationChanged, this, [this] {
+        const QVariantMap d = m_screen->sentDestination();
+        if (d.isEmpty()) {
+            m_settings.remove(QStringLiteral("sentDestination"));
+            m_settings.remove(QStringLiteral("sentDestinationAt"));
+        } else {
+            m_settings.setValue(QStringLiteral("sentDestination"), d);
+            m_settings.setValue(QStringLiteral("sentDestinationAt"), QDateTime::currentMSecsSinceEpoch());
+        }
+        m_settings.sync();
+        emit sentDestinationChanged();
     });
     // The map's last position (stored on this phone only; see CarScreen::lastFix).
     {
@@ -420,6 +448,113 @@ void Controller::startUsbAuto()
         return;
     m_usbAuto = true;
     m_usbAutoTimer.start(15000);
+}
+
+QVariantMap Controller::places() const { return m_screen->places(); }
+QVariantList Controller::recentPlaces() const { return m_screen->recentPlaces(); }
+QVariantMap Controller::sentDestination() const { return m_screen->sentDestination(); }
+
+void Controller::sendDestination(const QString &label, double lat, double lon)
+{
+    if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180))
+        return;
+    // The place itself stays out of the log.
+    appendLog(m_running ? QStringLiteral("destination sent to the car screen")
+                        : QStringLiteral("destination kept for the car screen"));
+    m_screen->sendDestination(label, lat, lon);
+}
+
+void Controller::clearSentDestination()
+{
+    m_screen->takeSentDestination();
+}
+
+QVariantMap Controller::mapPosition() const
+{
+    QVariantMap m;
+    const QPointF p = m_screen->lastFix();
+    if (p.x() != 0 || p.y() != 0) {
+        m[QStringLiteral("lat")] = p.x();
+        m[QStringLiteral("lon")] = p.y();
+    }
+    return m;
+}
+
+bool Controller::parseGeoUri(const QString &url, double *lat, double *lon, QString *label, QString *query)
+{
+    if (!url.startsWith(QLatin1String("geo:"), Qt::CaseInsensitive))
+        return false;
+    QString rest = url.mid(4);
+    QString params;
+    const int q = rest.indexOf(QLatin1Char('?'));
+    if (q >= 0) {
+        params = rest.mid(q + 1);
+        rest = rest.left(q);
+    }
+    // "lat,lon[,alt][;crs=...;u=...]"
+    auto coords = [](const QString &text, double *la, double *lo) -> bool {
+        const QStringList c = text.section(QLatin1Char(';'), 0, 0).split(QLatin1Char(','));
+        if (c.size() < 2)
+            return false;
+        bool okLat = false, okLon = false;
+        const double a = c.at(0).trimmed().toDouble(&okLat), b = c.at(1).trimmed().toDouble(&okLon);
+        if (!okLat || !okLon || a < -90 || a > 90 || b < -180 || b > 180)
+            return false;
+        *la = a;
+        *lo = b;
+        return true;
+    };
+    double la = 0, lo = 0;
+    bool have = coords(rest, &la, &lo) && !(la == 0 && lo == 0);
+    QString name, search;
+    for (const QString &kv : params.split(QLatin1Char('&'), QString::SkipEmptyParts)) {
+        if (!kv.startsWith(QLatin1String("q=")))
+            continue;
+        QString v = kv.mid(2);
+        v.replace(QLatin1Char('+'), QLatin1Char(' '));
+        v = QUrl::fromPercentEncoding(v.toUtf8()).trimmed();
+        // "lat,lon(label)", "lat,lon" or a free-text address
+        const int open = v.indexOf(QLatin1Char('('));
+        const QString head = open >= 0 ? v.left(open) : v;
+        double qa = 0, qo = 0;
+        if (coords(head, &qa, &qo) && !(qa == 0 && qo == 0)) {
+            la = qa;
+            lo = qo;
+            have = true;
+            if (open >= 0)
+                name = v.mid(open + 1, v.lastIndexOf(QLatin1Char(')')) - open - 1).trimmed();
+        } else if (have) {
+            name = v;
+        } else {
+            search = v;
+        }
+    }
+    if (!have && search.isEmpty())
+        return false;
+    *lat = la;
+    *lon = lo;
+    *label = name;
+    *query = have ? QString() : search;
+    return true;
+}
+
+void Controller::openUrls(const QStringList &urls)
+{
+    for (const QString &url : urls) {
+        double lat = 0, lon = 0;
+        QString label, query;
+        if (!parseGeoUri(url, &lat, &lon, &label, &query)) {
+            appendLog(QStringLiteral("opened a link that is not a place: %1").arg(url.section(QLatin1Char(':'), 0, 0)));
+            continue;
+        }
+        if (query.isEmpty()) {
+            if (label.isEmpty())
+                label = QStringLiteral("%1, %2").arg(lat, 0, 'f', 5).arg(lon, 0, 'f', 5);
+            sendDestination(label, lat, lon);
+        }
+        emit linkOpened(query);
+        return;
+    }
 }
 
 void Controller::carConnected(const QString &mode, const QString &device, const QString &name)

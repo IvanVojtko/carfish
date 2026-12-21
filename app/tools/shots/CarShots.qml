@@ -166,6 +166,10 @@ Item {
         phoneSrc: phoneBook
         ledsSrc: lights
         appsSrc: sampleApps
+        // A destination still waiting from the phone UI would be routed to
+        // from the real position: not before the sample position is in place
+        // (and then it is dropped, see boot).
+        acceptSent: false
     }
 
     // ------------------------------------------------------------- the walk
@@ -211,6 +215,8 @@ Item {
             carScreen.addRecentPlace("Hakaniemi Market Hall, Hämeentie 1, Helsinki", 60.1790, 24.9510)
             carScreen.setEnergy(72, 209, true, false)
             carScreen.speedTolerance = 5
+            carScreen.takeSentDestination()
+            main.acceptSent = true
             carScreen.uiScale = scene.uiScale
             waitFix.start()
         }
@@ -259,6 +265,11 @@ Item {
         carScreen.tap(p.x, p.y)
     }
     function phonePane() { return scene.find(main, "PhonePane") }
+    // A point of the map's touch area, as fractions of it, in frame pixels.
+    function mapPoint(fx, fy) {
+        var it = scene.find(main, "mapTouch")
+        return it.mapToItem(scene, it.width * fx, it.height * fy)
+    }
     readonly property var tapSteps: [
         { name: "rail: settings", act: function() { tapItem("rail-settings") },
           ok: function() { return main.activeApp === "settings" } },
@@ -274,6 +285,12 @@ Item {
           ok: function() { return carScreen.uiScale === 100 } },
         { name: "slider: speed tolerance", act: function() { tapItem("speedTolerance", 0.5, 0.45) },
           ok: function() { return carScreen.speedTolerance >= 8 && carScreen.speedTolerance <= 12 } },
+        { name: "switch: avoid tolls", act: function() { carScreen.routeAvoid = ""; tapItem("avoid-toll", 0.2, 0.4) },
+          ok: function() { return carScreen.routeAvoid === "toll" } },
+        { name: "switch: avoid ferries too", act: function() { tapItem("avoid-ferry", 0.2, 0.4) },
+          ok: function() { return carScreen.routeAvoid === "toll,ferry" } },
+        { name: "avoid: back to nothing", act: function() { carScreen.routeAvoid = "" },
+          ok: function() { return carScreen.routeAvoid === "" } },
         { name: "switch: lights off", act: function() { tapItem("lightsOn", 0.2, 0.3) },
           ok: function() { return lights.on === false } },
         { name: "rail: phone", act: function() { tapItem("rail-phone") },
@@ -286,6 +303,52 @@ Item {
           ok: function() { return phonePane().tab === "contacts" } },
         { name: "rail: maps", act: function() { if (main.navigating) scene.map.clearRoute(); tapItem("rail-maps") },
           ok: function() { return main.activeApp === "maps" && main.mapExpanded } },
+        // the map under a finger: drag, back to the car, long press, routes
+        { name: "map: drag", ticks: 2, act: function() {
+              var a = mapPoint(0.6, 0.5), b = mapPoint(0.4, 0.62)
+              carScreen.swipe(a.x, a.y, b.x, b.y, 500)
+              scene.fingerUpAt = Date.now() + 700 },
+          ok: function() { return Date.now() > scene.fingerUpAt && scene.map.panned
+                                  && !!scene.find(main, "recenter") } },
+        { name: "map: back to the car", act: function() { tapItem("recenter") },
+          ok: function() { return !scene.map.panned && !scene.find(main, "recenter") } },
+        { name: "map: long press", ticks: 3, act: function() {
+              var p = mapPoint(0.7, 0.4); carScreen.hold(p.x, p.y, 1100)
+              scene.fingerUpAt = Date.now() + 1300 },
+          // (not before the finger is up again: the next step taps)
+          ok: function() { return Date.now() > scene.fingerUpAt && scene.map.pin !== null
+                                  && !!scene.find(main, "pinCard") } },
+        { name: "pin: route", ticks: 12, act: function() { tapItem("pinGo") },
+          ok: function() { return scene.map.previewing && scene.map.previewRoutes.length > 0
+                                  && scene.map.pin === null && scene.map.previewAuto } },
+        { name: "preview: tap a route", act: function() { tapItem("previewRoute0", 0.5, 0.5) },
+          ok: function() { return scene.map.previewing && !scene.map.previewAuto } },
+        { name: "preview: start", ticks: 2, act: function() { tapItem("previewStart") },
+          ok: function() { return main.navigating && !scene.map.previewing && !scene.map.panned } },
+        { name: "route: overview", act: function() { tapItem("overview") },
+          ok: function() { return scene.map.panned && scene.map._flatView } },
+        { name: "route: back to the car", act: function() { tapItem("recenter") },
+          ok: function() { return !scene.map.panned && !scene.map._flatView } },
+        { name: "route: end", act: function() { scene.map.clearRoute() },
+          ok: function() { return !main.navigating } },
+        // the place under the finger stays under it: north-up, then turned and tilted
+        { name: "drag: north-up, on the spot", act: function() { scene.dragCheck() },
+          ok: function() { return scene.dragOff >= 0 && scene.dragOff < 3 } },
+        { name: "map: 3D", ticks: 3, act: function() {
+              scene.map.recenter(); carScreen.mapHeadingUp = true; carScreen.mapTilt = true },
+          ok: function() { return scene.map._tilted && scene.map._tiltDeg > scene.map._tiltMax - 1 } },
+        { name: "drag: 3D, on the spot", act: function() { scene.dragCheck() },
+          ok: function() { return scene.dragOff >= 0 && scene.dragOff < 3 && scene.map._tilted } },
+        { name: "map: north-up again", ticks: 3, act: function() {
+              scene.map.recenter(); carScreen.mapTilt = false; carScreen.mapHeadingUp = false },
+          ok: function() { return !scene.map.panned && scene.map._tiltDeg < 1 } },
+        // a destination sent from the phone shows its routes here
+        { name: "phone: destination", ticks: 12, act: function() {
+              carScreen.sendDestination("Kamppi Center, Urho Kekkosen katu 1, Helsinki", 60.1690, 24.9320) },
+          ok: function() { return scene.map.previewing && scene.map.previewRoutes.length > 0
+                                  && carScreen.sentDestination.label === undefined } },
+        { name: "preview: cancel", act: function() { tapItem("previewCancel") },
+          ok: function() { return !scene.map.previewing && !scene.map.panned && !main.navigating } },
         { name: "where to", act: function() { tapItem("whereTo") },
           ok: function() { return main.searching } },
         { name: "query line", act: function() { tapItem("searchQuery", 0.3) },
@@ -305,14 +368,30 @@ Item {
         { name: "rail: apps", act: function() { tapItem("rail-apps") },
           ok: function() { return main.activeApp === "apps" } }
     ]
+    // Drags the map (as a finger would, through TileMap.panBy) and measures
+    // how far the place that was under the finger is from the finger after.
+    property real dragOff: -1
+    function dragCheck() {
+        var a = mapPoint(0.5, 0.6), b = mapPoint(0.38, 0.72)
+        var before = scene.map.coordAt(a.x, a.y)
+        scene.map.panBy(a.x, a.y, b.x, b.y)
+        scene.dragOff = before.distanceTo(scene.map.coordAt(b.x, b.y))
+        log("drag: the place under the finger is " + scene.dragOff.toFixed(2) + " m off after it")
+    }
     property int tapAt: -1
     property int tapFails: 0
+    property double fingerUpAt: 0
+    property int tapWaited: 0
     Timer {
         id: tapper; interval: 900; repeat: true
         onTriggered: {
             if (scene.tapAt >= 0) {
                 var prev = scene.tapSteps[scene.tapAt], good = false
                 try { good = prev.ok() } catch (e) { scene.log("tap check threw: " + e) }
+                // a step that takes its time (a long press, a route on its
+                // way) is looked at again, up to `ticks` times
+                if (!good && ++scene.tapWaited < (prev.ticks || 1)) return
+                scene.tapWaited = 0
                 if (!good) scene.tapFails++
                 scene.log("tap " + (good ? "PASS " : "FAIL ") + prev.name)
             }
@@ -335,6 +414,12 @@ Item {
             // A route still on its way: wait for it (a few times).
             if (scene.wantsRoute(st) && !main.navigating && ++scene.waits < 8) {
                 if (scene.waits % 3 === 0) scene.startRoute() // the router did not answer: ask again
+                restart(); return
+            }
+            // a preview's routes, a dropped pin's name
+            if (((st === "preview" && scene.map.previewBusy) || (st === "pin" && scene.map.pin
+                                                                 && scene.map.pin.title === "Dropped pin"))
+                    && ++scene.waits < 6) {
                 restart(); return
             }
             scene.waits = 0
@@ -362,6 +447,7 @@ Item {
 
     function wantsRoute(st) {
         return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" || st === "roundabout"
+               || st === "panned" || st === "overview"
     }
 
     function startRoute() {
@@ -377,10 +463,25 @@ Item {
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
         scene.restoreStep()
+        if (scene.map.previewing) scene.map.cancelPreview()
+        scene.map.clearPin()
+        if (scene.map.panned) scene.map.recenter()
         if (st === "drive") { main.openApp("media"); startRoute() }
         else if (st === "nav" || st === "speeding" || st === "roundabout") { main.openApp("maps"); startRoute() }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
         else if (st === "map") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
+        else if (st === "panned" || st === "overview") { main.openApp("maps"); startRoute() }
+        else if (st === "preview") {
+            if (main.navigating) scene.map.clearRoute()
+            main.previewPlace(QtPositioning.coordinate(60.2934, 25.0378),
+                              "Tikkurila railway station, Ratatie 11, Vantaa", false)
+        }
+        else if (st === "pin") {
+            if (main.navigating) scene.map.clearRoute()
+            main.openApp("maps")
+            var pp = scene.mapPoint(0.62, 0.42)
+            scene.map.dropPin(pp.x, pp.y)
+        }
         else if (st === "split") { if (main.navigating) scene.map.clearRoute(); main.openApp("media") }
         else if (st === "nomedia") { if (main.navigating) scene.map.clearRoute(); main.mediaSrc = noPlayer; main.openApp("media") }
         else if (st === "search") { main.openApp("maps"); main.openSearch() }
@@ -450,6 +551,12 @@ Item {
             scene.map.speedLimit = -1
         } else if (st === "drive" || st === "nav-plain") {
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
+        } else if (st === "panned") {
+            // the map dragged away from the car: the button to go back shows
+            var a = scene.mapPoint(0.5, 0.5), b = scene.mapPoint(0.32, 0.66)
+            scene.map.panBy(a.x, a.y, b.x, b.y)
+        } else if (st === "overview") {
+            scene.map.showOverview()
         }
         pane = scene.find(main, "PhonePane")
         if (pane) {

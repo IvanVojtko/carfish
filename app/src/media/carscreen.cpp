@@ -326,6 +326,21 @@ void CarScreen::setSpeedTolerance(int kmh)
     emit speedToleranceChanged();
 }
 
+// Kept to the words the map knows, in a fixed order.
+void CarScreen::setRouteAvoid(const QString &words)
+{
+    const QStringList given = words.split(QLatin1Char(','), QString::SkipEmptyParts);
+    QStringList kept;
+    for (const char *w : { "toll", "motorway", "ferry" })
+        if (given.contains(QLatin1String(w)))
+            kept << QLatin1String(w);
+    const QString v = kept.join(QLatin1Char(','));
+    if (m_routeAvoid == v)
+        return;
+    m_routeAvoid = v;
+    emit routeAvoidChanged();
+}
+
 void CarScreen::setTrafficKey(const QString &key)
 {
     if (m_trafficKey == key)
@@ -404,6 +419,20 @@ void CarScreen::addRecentPlace(const QString &label, double lat, double lon)
     }
     m_recentPlaces = out;
     emit placesChanged();
+}
+
+void CarScreen::sendDestination(const QString &label, double lat, double lon)
+{
+    m_sentDestination = placeEntry(label, lat, lon);
+    emit sentDestinationChanged();
+}
+
+void CarScreen::takeSentDestination()
+{
+    if (m_sentDestination.isEmpty())
+        return;
+    m_sentDestination.clear();
+    emit sentDestinationChanged();
 }
 
 void CarScreen::removeRecentPlace(int index)
@@ -569,6 +598,29 @@ void CarScreen::tap(qreal x, qreal y)
     const QPointF pos(x, y);
     touch(Press, pos);
     QTimer::singleShot(120, this, [this, pos] { touch(Release, pos); });
+}
+
+void CarScreen::hold(qreal x, qreal y, int ms)
+{
+    if (!m_previewTools)
+        return;
+    const QPointF pos(x, y);
+    touch(Press, pos);
+    QTimer::singleShot(ms, this, [this, pos] { touch(Release, pos); });
+}
+
+void CarScreen::swipe(qreal x0, qreal y0, qreal x1, qreal y1, int ms)
+{
+    if (!m_previewTools)
+        return;
+    const QPointF from(x0, y0), to(x1, y1);
+    const int steps = qMax(4, ms / 30);
+    touch(Press, from);
+    for (int i = 1; i <= steps; ++i) {
+        const QPointF at = from + (to - from) * (qreal(i) / steps);
+        QTimer::singleShot(ms * i / steps, this, [this, at] { touch(Move, at); });
+    }
+    QTimer::singleShot(ms + 40, this, [this, to] { touch(Release, to); });
 }
 
 void CarScreen::touch(TouchAction action, const QPointF &pos)

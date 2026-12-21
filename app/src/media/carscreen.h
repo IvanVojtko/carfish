@@ -52,6 +52,15 @@ class CarScreen : public QObject
     // screen marks it: some countries enforce limits with a tolerance. Set on
     // the car's Settings screen, persisted by the Controller.
     Q_PROPERTY(int speedTolerance READ speedTolerance WRITE setSpeedTolerance NOTIFY speedToleranceChanged)
+    // What routes keep off, where the router can: "toll", "motorway", "ferry",
+    // comma-separated ("" = nothing). Set on the car's Settings screen,
+    // persisted by the Controller.
+    Q_PROPERTY(QString routeAvoid READ routeAvoid WRITE setRouteAvoid NOTIFY routeAvoidChanged)
+    // A destination sent from the phone UI (its Destination page, or a geo:
+    // link opened with Carfish): {label, lat, lon}, empty when there is none.
+    // It waits here until a car screen takes it, shows its routes and calls
+    // takeSentDestination().
+    Q_PROPERTY(QVariantMap sentDestination READ sentDestination NOTIFY sentDestinationChanged)
     // Live traffic overlay (TomTom). The key is user-supplied (phone settings);
     // the toggle is flipped from a button on the car map and persisted by the
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
@@ -146,6 +155,11 @@ public:
     void setUiScale(int percent);
     int speedTolerance() const { return m_speedTolerance; }
     void setSpeedTolerance(int kmh);
+    QString routeAvoid() const { return m_routeAvoid; }
+    void setRouteAvoid(const QString &words);
+    QVariantMap sentDestination() const { return m_sentDestination; }
+    Q_INVOKABLE void sendDestination(const QString &label, double lat, double lon);
+    Q_INVOKABLE void takeSentDestination();
 
     QString trafficKey() const { return m_trafficKey; }
     void setTrafficKey(const QString &key);
@@ -217,6 +231,10 @@ public:
     void setPreviewTools(bool on) { m_previewTools = on; }
     Q_INVOKABLE void snapshot(const QString &name);
     Q_INVOKABLE void tap(qreal x, qreal y);
+    // A finger held at a point for `ms`, and one dragged from a point to
+    // another over `ms`.
+    Q_INVOKABLE void hold(qreal x, qreal y, int ms);
+    Q_INVOKABLE void swipe(qreal x0, qreal y0, qreal x1, qreal y1, int ms);
 
     // Let the car QML write a line to the device's durable log (carScreen.log),
     // so diagnostics from the map/UI survive next to the session log.
@@ -240,6 +258,8 @@ signals:
     void themeModeChanged();
     void rightHandDriveChanged();
     void speedToleranceChanged();
+    void routeAvoidChanged();
+    void sentDestinationChanged();
     void uiScaleChanged();
     void densityChanged();
     void trafficKeyChanged();
@@ -290,6 +310,8 @@ private:
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
     int m_speedTolerance = 0;
+    QString m_routeAvoid;
+    QVariantMap m_sentDestination;
     int m_uiScale = 100;
     int m_density = 0;
     QString m_trafficKey;

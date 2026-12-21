@@ -17,6 +17,16 @@ CarPane {
     // the kit reports nothing back, so the controls show the last values set
     // from here.
     readonly property bool haveLights: !!pane.lights && pane.lights.found
+    // What routes keep off: carScreen.routeAvoid, "toll,motorway,ferry".
+    readonly property string avoid: pane.ok && carScreen.routeAvoid !== undefined ? carScreen.routeAvoid : ""
+    function avoids(word) { return ("," + pane.avoid + ",").indexOf("," + word + ",") >= 0 }
+    function setAvoid(word, on) {
+        var list = pane.avoid.split(",").filter(function(w) { return w !== "" && w !== word })
+        if (on) list.push(word)
+        carScreen.routeAvoid = list.join(",")
+    }
+    // TomTom's routing takes these; the public OpenStreetMap servers do not.
+    readonly property bool avoidWorks: !!pane.car && !!pane.car.navMap && pane.car.navMap._ttRouting
     function current(key) {
         if (!pane.ok) return ""
         if (key === "side") return carScreen.rightHandDrive ? "rhd" : "lhd"
@@ -124,6 +134,31 @@ CarPane {
                     onShownChanged: if (!pressed) follow()
                     Component.onCompleted: follow()
                     onValueChanged: if (!following && pane.ok) carScreen.speedTolerance = Math.round(value)
+                }
+
+                SectionHeader { text: "Routes" }
+                Repeater {
+                    model: [ { word: "toll", label: "Avoid toll roads" },
+                             { word: "motorway", label: "Avoid motorways" },
+                             { word: "ferry", label: "Avoid ferries" } ]
+                    CarSwitch {
+                        objectName: "avoid-" + modelData.word
+                        automaticCheck: false
+                        checked: pane.avoids(modelData.word)
+                        text: modelData.label
+                        onClicked: pane.setAvoid(modelData.word, !checked)
+                    }
+                }
+                Label {
+                    visible: !pane.avoidWorks
+                    x: lightsCol.margin
+                    width: parent.width - x * 2
+                    height: implicitHeight + Theme.paddingMedium
+                    wrapMode: Text.Wrap
+                    color: palette.secondaryColor
+                    font.pixelSize: Theme.fontSizeExtraSmall
+                    text: "Needs TomTom routing (the phone's Carfish settings). The public OpenStreetMap "
+                          + "routing servers cannot leave these out: with them, routes stay as they are."
                 }
 
                 SectionHeader { text: "Ambient lights"; visible: pane.haveLights }

@@ -96,6 +96,14 @@ class Controller : public QObject
     Q_PROPERTY(QString tileUrl READ tileUrl WRITE setTileUrl NOTIFY tileUrlChanged)
     Q_PROPERTY(QString routingUrl READ routingUrl WRITE setRoutingUrl NOTIFY routingUrlChanged)
     Q_PROPERTY(double batteryCapacityKwh READ batteryCapacityKwh WRITE setBatteryCapacityKwh NOTIFY batteryCapacityKwhChanged)
+    // The car map's saved places, for the phone's Destination page:
+    // places = {home: {label, lat, lon}, work: {...}}, recentPlaces newest first.
+    Q_PROPERTY(QVariantMap places READ places NOTIFY placesChanged)
+    Q_PROPERTY(QVariantList recentPlaces READ recentPlaces NOTIFY placesChanged)
+    // A destination sent to the car that no car screen has taken yet
+    // ({label, lat, lon}; empty = none). Kept for two hours, also across a
+    // restart, so it can be sent before getting into the car.
+    Q_PROPERTY(QVariantMap sentDestination READ sentDestination NOTIFY sentDestinationChanged)
     // Car screen adjustments (Settings > Car screen), kept per car: for the
     // connected car, else the last one ("" before any car connected).
     Q_PROPERTY(QString screenCar READ screenCar NOTIFY screenCarChanged)
@@ -219,6 +227,21 @@ public:
     // head unit. No transport, no session, no credentials needed.
     Q_INVOKABLE void startPreview(const QSize &size = QSize(1920, 1080), int fps = 5, int density = 0);
     Q_INVOKABLE void refreshCertStatus();
+    QVariantMap places() const;
+    QVariantList recentPlaces() const;
+    QVariantMap sentDestination() const;
+    // Sends a place to the car screen, which shows the routes there.
+    Q_INVOKABLE void sendDestination(const QString &label, double lat, double lon);
+    Q_INVOKABLE void clearSentDestination();
+    // Where the car map last was ({lat, lon}; empty = never): places near
+    // it come first in the Destination page's search.
+    Q_INVOKABLE QVariantMap mapPosition() const;
+    // Links opened with Carfish (geo:). One with coordinates goes to the car;
+    // one that only names a place opens the Destination page's search.
+    void openUrls(const QStringList &urls);
+    // geo:<lat>,<lon>[?q=<lat>,<lon>(<label>)] and geo:0,0?q=<address>.
+    // True when it holds a place (lat, lon, label) or a query to search for.
+    static bool parseGeoUri(const QString &url, double *lat, double *lon, QString *label, QString *query);
     Q_INVOKABLE void refreshApps();
     Q_INVOKABLE QString appName(const QString &id) const;
     Q_INVOKABLE bool launchApp(const QString &id);
@@ -249,6 +272,11 @@ signals:
     void tileUrlChanged();
     void routingUrlChanged();
     void batteryCapacityKwhChanged();
+    void placesChanged();
+    void sentDestinationChanged();
+    // A link was opened with Carfish: bring the window forward. query: what
+    // to search for on the Destination page ("" = a place went to the car).
+    void linkOpened(const QString &query);
     void screenCarChanged();
     void screenReportChanged();
     void screenAdjustChanged();
@@ -352,6 +380,8 @@ public slots:
     { m_c->carConnected(mode, device, name); }
     void CarDisconnected(const QString &mode, const QString &device)
     { m_c->carDisconnected(mode, device); }
+    // Links handed over by the system (carfish-open-url.desktop).
+    void OpenUrl(const QStringList &urls) { m_c->openUrls(urls); }
 
 private:
     Controller *m_c;

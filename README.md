@@ -62,6 +62,12 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
 - **Video** — the QML car UI is rendered offscreen at the head unit's resolution
   and H.264-encoded with a **bundled software openh264 encoder** (Constrained
   Baseline), so the RPM is self-contained and needs no device H.264 codec.
+  Frames are drawn and encoded when the screen changes (up to 30 a second),
+  not all the time, and the encoding runs on a thread of its own.
+  Where the phone has a hardware H.264 encoder Carfish can use, that one
+  makes the picture instead; if it gives a car no picture, Carfish goes back
+  to its own encoder and switches *Hardware video encoder* on the main
+  screen off (the switch also turns it off by hand).
 - **Audio** — captures the phone's active playback (PulseAudio sink monitor) and
   streams it as 48 kHz stereo media audio, following whichever app is actually
   playing.
@@ -91,9 +97,18 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
   Tiles are loaded with a margin that leans ahead of the car, and with a
   provider whose terms allow it, along the next minute and a half of the
   route.
+  Drag the map to look around (a button brings it back to the car), long-press
+  a place to route there, and see the whole remaining route with one tap.
 - **Destination search** via Nominatim (saved Home/Work and recent places first)
   and **routing** via OSRM, or via TomTom with live traffic (see below), drawn
   as a route line with a turn card; rerouting when you leave the route.
+  A destination first shows its routes (up to three, with time, length and
+  arrival) to choose from; the first starts by itself after 10 seconds.
+  The car's Settings can keep routes off toll roads, motorways and ferries
+  (with TomTom routing).
+- **Destinations from the phone** — type one on the phone (*Destination* on
+  the main screen) or open a `geo:` link with Carfish: the car screen shows
+  the routes there, now or when the car connects.
 - **A choice of maps** — OpenStreetMap (default), OpenStreetMap France,
   Humanitarian, OpenTopoMap, basemap.at (Austria), and with your own API key
   Stadia Maps, Thunderforest, TomTom and CARTO; or any tile server with
@@ -159,6 +174,7 @@ Android Auto protocol 1.0, wired) unless noted.
 | Wireless bring-up (RFCOMM + WPP + Wi‑Fi join + TCP) | ✅ working on car |
 | AAP (TLS, auth, discovery, channels) | ✅ working on car |
 | H.264 video (bundled openh264) | ✅ working on car |
+| Hardware H.264 encoder (default where the phone has one) | ⚙️ works against the test head unit, no car yet |
 | Touch input mapping | ✅ working on car |
 | Media audio to car (follows the playing sink) | ✅ working on car |
 | Media buttons + metadata (MPRIS) | ✅ working (verified live) |
@@ -289,6 +305,7 @@ Headless / over SSH:
 ```sh
 carfish --headless --mode wireless|usb|tcp-server --cert phone-cert.pem --key phone-key.pem
 carfish --headless --preview     # render the car UI to ~/carfish-preview.png (no car)
+carfish --headless --test-hw-encoder   # try the phone's hardware H.264 encoder (changes no setting)
 ```
 
 The durable log is at `~/carfish.log` (rotated to `carfish.log.1` at 1 MB). GPS
@@ -348,7 +365,9 @@ app/external/carfish-lib   the protocol + USB/wireless library (git submodule)
 
 Carfish is licensed under the **GPLv3**. The vendored encoder under
 `app/thirdparty/openh264` is Cisco's OpenH264 (BSD‑2‑Clause); see that directory
-for its license and notices.
+for its license and notices. `app/thirdparty/gecko-camera` holds two interface
+headers of Sailfish OS's gecko-camera (LGPL‑2.1‑or‑later), used to reach the
+phone's hardware encoder; the library itself is not bundled.
 
 "Android Auto" is a trademark of Google LLC. This project is independent and not
 affiliated with Google.
