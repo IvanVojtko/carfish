@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.carfish.App
+Exec=/usr/bin/invoker --type=silica-qt5 --desktop-file=carfish.desktop -s -n /usr/bin/carfish

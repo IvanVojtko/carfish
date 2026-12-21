@@ -22,6 +22,7 @@
 #include "media/carscreen.h"
 #include "media/carscreenstream.h"
 #include "media/carvideostream.h"
+#include "media/hwencodertest.h"
 #include "media/mainvolume.h"
 #include "media/micreceiver.h"
 #include "media/navbridge.h"
@@ -127,6 +128,25 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     , m_screen(new CarScreen(engine, this))
     , m_tiles(new TileStore(this))
 {
+    // The hardware video encoder was being started when Carfish last ran, and
+    // that run never got to say how it went: the app died there, or the
+    // phone did (one phone froze when its encoder was fed the wrong way).
+    // It stays off until the user switches it on again.
+    if (m_settings.value(QStringLiteral("hwEncoderTrying"), false).toBool()) {
+        m_settings.remove(QStringLiteral("hwEncoderTrying"));
+        m_settings.setValue(QStringLiteral("hwEncoder"), false);
+        m_settings.setValue(QStringLiteral("hwEncoderNote"),
+                            tr("Switched off: Carfish or the phone stopped while the hardware encoder was starting."));
+        m_settings.sync();
+        QTimer::singleShot(0, this, [this] {
+            appendLog(tr("hardware video encoder switched off: the last attempt to start it never finished"));
+        });
+    }
+    // Once it has made video for this long in a session, it counts as started.
+    m_hwSettled.setSingleShot(true);
+    m_hwSettled.setInterval(10000);
+    connect(&m_hwSettled, &QTimer::timeout, this, [this] { markHwEncoderTrying(false); });
+
     // A session that ended without cleaning up (crash, kill) left the phone's
     // media volume at the top step it held for the car: give the user's back.
     MainVolume::restoreLeftover();
@@ -190,6 +210,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("speedTolerance"), m_screen->speedTolerance());
         m_settings.sync();
     });
+    m_screen->setRouteAvoid(m_settings.value(QStringLiteral("routeAvoid")).toString());
+    connect(m_screen, &CarScreen::routeAvoidChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("routeAvoid"), m_screen->routeAvoid());
+        m_settings.sync();
+    });
     m_screen->setEvCapacityKwh(batteryCapacityKwh());
     m_screenCar = m_settings.value(QStringLiteral("carScreen/last")).toString();
     // Saved places (Home/Work + recent destinations) for the car's search screen.
@@ -199,6 +224,29 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("places"), m_screen->places());
         m_settings.setValue(QStringLiteral("recentPlaces"), m_screen->recentPlaces());
         m_settings.sync();
+        emit placesChanged();
+    });
+    // A destination sent from the phone waits for a car screen: for two
+    // hours, also across a restart.
+    {
+        const QVariantMap d = m_settings.value(QStringLiteral("sentDestination")).toMap();
+        const qint64 at = m_settings.value(QStringLiteral("sentDestinationAt")).toLongLong();
+        if (!d.isEmpty() && QDateTime::currentMSecsSinceEpoch() - at < 2 * 3600 * 1000)
+            m_screen->sendDestination(d.value(QStringLiteral("label")).toString(),
+                                      d.value(QStringLiteral("lat")).toDouble(),
+                                      d.value(QStringLiteral("lon")).toDouble());
+    }
+    connect(m_screen, &CarScreen::sentDestinationChanged, this, [this] {
+        const QVariantMap d = m_screen->sentDestination();
+        if (d.isEmpty()) {
+            m_settings.remove(QStringLiteral("sentDestination"));
+            m_settings.remove(QStringLiteral("sentDestinationAt"));
+        } else {
+            m_settings.setValue(QStringLiteral("sentDestination"), d);
+            m_settings.setValue(QStringLiteral("sentDestinationAt"), QDateTime::currentMSecsSinceEpoch());
+        }
+        m_settings.sync();
+        emit sentDestinationChanged();
     });
     // The map's last position (stored on this phone only; see CarScreen::lastFix).
     {
@@ -275,6 +323,95 @@ void Controller::setUsbAutoStart(bool on)
     emit usbAutoStartChanged();
 }
 
+// On unless switched off: by the user, or by Carfish when the encoder proved
+// no use (see setHwEncoderState() callers and the constructor).
+bool Controller::hwEncoder() const
+{
+    return hwEncoderPossible() && m_settings.value(QStringLiteral("hwEncoder"), true).toBool();
+}
+
+QString Controller::hwEncoderNote() const
+{
+    return m_settings.value(QStringLiteral("hwEncoderNote")).toString();
+}
+
+// Cheap, for the settings page: the library and at least one plugin for it
+// are on the phone. Whether the encoder is any use shows when it is tried.
+bool Controller::hwEncoderPossible() const
+{
+    if (m_hwPossible < 0) {
+        m_hwPossible = 0;
+        for (const char *lib : { "/usr/lib64", "/usr/lib" }) {
+            const QString dir = QString::fromLatin1(lib);
+            if (QFile::exists(dir + QStringLiteral("/libgeckocamera.so.0"))
+                    && !QDir(dir + QStringLiteral("/gecko-camera/plugins")).entryList(QDir::Files).isEmpty())
+                m_hwPossible = 1;
+        }
+    }
+    return m_hwPossible == 1;
+}
+
+void Controller::setHwEncoderState(bool on, const QString &note)
+{
+    m_settings.setValue(QStringLiteral("hwEncoder"), on);
+    m_settings.setValue(QStringLiteral("hwEncoderNote"), note);
+    m_settings.sync();
+    emit hwEncoderChanged();
+}
+
+// Written to disk before the encoder is touched and removed when it has
+// answered, one way or the other: see the constructor.
+void Controller::markHwEncoderTrying(bool trying)
+{
+    if (trying)
+        m_settings.setValue(QStringLiteral("hwEncoderTrying"), true);
+    else
+        m_settings.remove(QStringLiteral("hwEncoderTrying"));
+    m_settings.sync();
+}
+
+void Controller::setHwEncoder(bool on)
+{
+    if (m_hwTest || m_running)
+        return;
+    if (!on) {
+        if (hwEncoder() || !hwEncoderNote().isEmpty())
+            setHwEncoderState(false, QString());
+        return;
+    }
+    if (hwEncoder() || !hwEncoderPossible())
+        return;
+    // Back on after it was off, maybe because it had failed: it shows first
+    // that it works, at the largest picture a car gets (H.264 stops at 1920
+    // a side).
+    testHwEncoder(QSize(1920, 1080), true);
+}
+
+void Controller::testHwEncoder(const QSize &size, bool apply, const QString &savePath)
+{
+    if (m_hwTest)
+        return;
+    appendLog(tr("hardware video encoder: trying it at %1x%2").arg(size.width()).arg(size.height()));
+    markHwEncoderTrying(true);
+    m_hwTestApply = apply;
+    m_hwTest = new HwEncoderTest(this);
+    connect(m_hwTest, &HwEncoderTest::finished, this, [this](bool works, const QString &detail) {
+        markHwEncoderTrying(false);
+        m_hwTest->deleteLater();
+        m_hwTest = nullptr;
+        appendLog(works ? tr("hardware video encoder works: %1").arg(detail)
+                        : tr("hardware video encoder not usable: %1").arg(detail));
+        if (m_hwTestApply)
+            setHwEncoderState(works, works ? tr("Tried on this phone: it works.")
+                                           : tr("Not usable on this phone: %1.").arg(detail));
+        else
+            emit hwEncoderChanged();
+        emit hwEncoderTested(works, detail);
+    });
+    emit hwEncoderChanged();
+    m_hwTest->start(size, savePath);
+}
+
 // carfish-autostartd runs as a user service whenever the session is up; it
 // does nothing for cars without a rule. Enabled on every start so it follows
 // reinstalls. The 0.4 USB-only path unit it replaces is switched off.
@@ -311,6 +448,113 @@ void Controller::startUsbAuto()
         return;
     m_usbAuto = true;
     m_usbAutoTimer.start(15000);
+}
+
+QVariantMap Controller::places() const { return m_screen->places(); }
+QVariantList Controller::recentPlaces() const { return m_screen->recentPlaces(); }
+QVariantMap Controller::sentDestination() const { return m_screen->sentDestination(); }
+
+void Controller::sendDestination(const QString &label, double lat, double lon)
+{
+    if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180))
+        return;
+    // The place itself stays out of the log.
+    appendLog(m_running ? QStringLiteral("destination sent to the car screen")
+                        : QStringLiteral("destination kept for the car screen"));
+    m_screen->sendDestination(label, lat, lon);
+}
+
+void Controller::clearSentDestination()
+{
+    m_screen->takeSentDestination();
+}
+
+QVariantMap Controller::mapPosition() const
+{
+    QVariantMap m;
+    const QPointF p = m_screen->lastFix();
+    if (p.x() != 0 || p.y() != 0) {
+        m[QStringLiteral("lat")] = p.x();
+        m[QStringLiteral("lon")] = p.y();
+    }
+    return m;
+}
+
+bool Controller::parseGeoUri(const QString &url, double *lat, double *lon, QString *label, QString *query)
+{
+    if (!url.startsWith(QLatin1String("geo:"), Qt::CaseInsensitive))
+        return false;
+    QString rest = url.mid(4);
+    QString params;
+    const int q = rest.indexOf(QLatin1Char('?'));
+    if (q >= 0) {
+        params = rest.mid(q + 1);
+        rest = rest.left(q);
+    }
+    // "lat,lon[,alt][;crs=...;u=...]"
+    auto coords = [](const QString &text, double *la, double *lo) -> bool {
+        const QStringList c = text.section(QLatin1Char(';'), 0, 0).split(QLatin1Char(','));
+        if (c.size() < 2)
+            return false;
+        bool okLat = false, okLon = false;
+        const double a = c.at(0).trimmed().toDouble(&okLat), b = c.at(1).trimmed().toDouble(&okLon);
+        if (!okLat || !okLon || a < -90 || a > 90 || b < -180 || b > 180)
+            return false;
+        *la = a;
+        *lo = b;
+        return true;
+    };
+    double la = 0, lo = 0;
+    bool have = coords(rest, &la, &lo) && !(la == 0 && lo == 0);
+    QString name, search;
+    for (const QString &kv : params.split(QLatin1Char('&'), QString::SkipEmptyParts)) {
+        if (!kv.startsWith(QLatin1String("q=")))
+            continue;
+        QString v = kv.mid(2);
+        v.replace(QLatin1Char('+'), QLatin1Char(' '));
+        v = QUrl::fromPercentEncoding(v.toUtf8()).trimmed();
+        // "lat,lon(label)", "lat,lon" or a free-text address
+        const int open = v.indexOf(QLatin1Char('('));
+        const QString head = open >= 0 ? v.left(open) : v;
+        double qa = 0, qo = 0;
+        if (coords(head, &qa, &qo) && !(qa == 0 && qo == 0)) {
+            la = qa;
+            lo = qo;
+            have = true;
+            if (open >= 0)
+                name = v.mid(open + 1, v.lastIndexOf(QLatin1Char(')')) - open - 1).trimmed();
+        } else if (have) {
+            name = v;
+        } else {
+            search = v;
+        }
+    }
+    if (!have && search.isEmpty())
+        return false;
+    *lat = la;
+    *lon = lo;
+    *label = name;
+    *query = have ? QString() : search;
+    return true;
+}
+
+void Controller::openUrls(const QStringList &urls)
+{
+    for (const QString &url : urls) {
+        double lat = 0, lon = 0;
+        QString label, query;
+        if (!parseGeoUri(url, &lat, &lon, &label, &query)) {
+            appendLog(QStringLiteral("opened a link that is not a place: %1").arg(url.section(QLatin1Char(':'), 0, 0)));
+            continue;
+        }
+        if (query.isEmpty()) {
+            if (label.isEmpty())
+                label = QStringLiteral("%1, %2").arg(lat, 0, 'f', 5).arg(lon, 0, 'f', 5);
+            sendDestination(label, lat, lon);
+        }
+        emit linkOpened(query);
+        return;
+    }
 }
 
 void Controller::carConnected(const QString &mode, const QString &device, const QString &name)
@@ -1141,8 +1385,27 @@ void Controller::startSession(carfish::Transport *transport)
                 [this, audio] { audio->setCallActive(m_phone->hasCall()); });
     }
     // The session owns its streams; the car UI renderer (m_screen) stays ours.
-    carfish::Session *session = new carfish::Session(transport, cfg, new CarVideoStream(m_screen, m_carQml),
-                                                     audio, this);
+    CarVideoStream *video = new CarVideoStream(m_screen, m_carQml);
+    if (hwEncoder()) {
+        video->setHardwareEncoder(true);
+        // The encoder starts with every video start of the session (the car
+        // showing its own screen stops the video in between), and each time
+        // it is on record until it has run a while or stopped in good order.
+        connect(video, &CarVideoStream::hardwareEncoderStarting, this, [this] { markHwEncoderTrying(true); });
+        connect(video, &CarVideoStream::hardwareEncoderWorks, this, [this] { m_hwSettled.start(); });
+        connect(video, &CarVideoStream::hardwareEncoderStopped, this, [this] {
+            m_hwSettled.stop();
+            markHwEncoderTrying(false);
+        });
+        connect(video, &CarVideoStream::hardwareEncoderFailed, this, [this](const QString &why) {
+            // It answered: no need to suspect it of taking the phone down.
+            // But a car is no place to try again: it stays off.
+            m_hwSettled.stop();
+            markHwEncoderTrying(false);
+            setHwEncoderState(false, tr("Switched off: with the car it was no use (%1).").arg(why));
+        });
+    }
+    carfish::Session *session = new carfish::Session(transport, cfg, video, audio, this);
     m_session = session;
     session->setBatteryCapacityKwh(batteryCapacityKwh());
     // Car screen adjustments are per car: the car names itself before its
@@ -1274,6 +1537,7 @@ void Controller::startSession(carfish::Transport *transport)
     connect(m_mpris, &MprisController::positionChanged, m_session.data(), [this] { pushMediaStatus(); });
     connect(m_session.data(), &carfish::Session::finished, this, [this](const QString &reason) {
         appendLog(tr("Session ended: %1").arg(reason));
+        releaseCarScene();
         if (m_mode == Wireless && m_running && m_wireless) {
             // Auto-reconnect: re-arm the wireless bring-up so a dropped car comes
             // back on its own, without a manual Stop/Start. Stays registered with
@@ -1556,6 +1820,20 @@ void Controller::savePreviewFrame(const QImage &rgba)
         appendLog(tr("preview frame %1 saved").arg(m_previewFrames));
 }
 
+// A session's video stream only suspends the car UI when it stops, because it
+// stops every time the car shows its own screen and the UI (a running route,
+// most of all) has to be there when the car comes back. Once the session is
+// over nothing comes back: end the scene, and with it its GPS and map traffic.
+// A moment later, not from inside the session's own signals: tearing the
+// QQuickWindow down runs pending deleteLater()s at once.
+void Controller::releaseCarScene()
+{
+    QTimer::singleShot(0, m_screen, [this] {
+        if (m_screen->suspended())
+            m_screen->stop();
+    });
+}
+
 void Controller::endSession(const QString &reason)
 {
     if (m_screenCarConnected) {
@@ -1580,6 +1858,12 @@ void Controller::endSession(const QString &reason)
         m_session->disconnect(this);
         m_session->shutdown();
         m_session->deleteLater();
+        releaseCarScene();
+        // The session is over and Carfish is still here.
+        if (m_settings.contains(QStringLiteral("hwEncoderTrying"))) {
+            m_hwSettled.stop();
+            markHwEncoderTrying(false);
+        }
     }
     if (m_transport) {
         m_transport->stop();

@@ -32,7 +32,7 @@ SSH_KEY=${SSH_KEY:-$HOME/SailfishOS/vmshare/ssh/private_keys/sdk}
 OUT=${OUT:-$PWD/carfish-shots}
 SIZES=${SIZES:-wide hd small ford fordlow tall fullhd}
 LOOKS=${LOOKS:-night day}
-ALL=drive,nav,roundabout,speeding,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
+ALL=drive,nav,roundabout,speeding,panned,overview,preview,pin,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
 PLAN=${1:-$ALL}
 
 # WxH, or WxH@DPI with the density a head unit reported for that mode (the UI

@@ -204,12 +204,46 @@ Rectangle {
     }
     onPickPlaceChanged: if (root.navMap) root.navMap.geocodeModel = [] // no stale results
     readonly property bool havePlaces: root.hasCar && carScreen.places !== undefined
-    // Navigate to a saved/recent place {label, lat, lon} and close the search.
+    // Shows the way to a place on the map, to be started from there (the
+    // route preview): closes the search and brings the map forward.
+    // remember: the place joins the recent destinations once the route is
+    // started (not Home or Work, which have their own rows).
+    property bool rememberPreview: false
+    function previewPlace(coord, label, remember) {
+        if (!root.navMap || !coord) return
+        root.searching = false; root.searchText = ""; root.showQueue = false
+        root.activeApp = "maps"; root.mapExpanded = true
+        root.rememberPreview = remember === true
+        root.navMap.previewTo(coord, label, true)
+    }
+    Connections {
+        target: root.navMap
+        onPreviewStarted: if (root.rememberPreview && root.havePlaces)
+                              carScreen.addRecentPlace(label, latitude, longitude)
+    }
+    // A saved/recent place {label, lat, lon}.
     function goToPlace(pl, bumpRecent) {
-        if (!pl || !root.navMap) return
-        root.navMap.navigateTo(QtPositioning.coordinate(pl.lat, pl.lon), pl.label)
-        if (bumpRecent) carScreen.addRecentPlace(pl.label, pl.lat, pl.lon) // move to the top
-        root.searching = false; root.searchText = ""
+        if (!pl) return
+        root.previewPlace(QtPositioning.coordinate(pl.lat, pl.lon), pl.label, bumpRecent)
+    }
+    // A destination sent from the phone (its Destination page, or a geo:
+    // link opened there): shown like one picked here, as soon as the map is up.
+    // (A test scene holds this back until its own GPS position is in place.)
+    property bool acceptSent: true
+    onAcceptSentChanged: root.takeSentDestination()
+    function takeSentDestination() {
+        if (!root.acceptSent || !root.hasCar || !root.navMap || carScreen.sentDestination === undefined) return
+        var d = carScreen.sentDestination
+        if (!d || d.lat === undefined) return
+        carScreen.takeSentDestination()
+        root.mlog("destination from the phone")
+        root.previewPlace(QtPositioning.coordinate(d.lat, d.lon), d.label, true)
+    }
+    onNavMapChanged: root.takeSentDestination()
+    Connections {
+        target: root.hasCar ? carScreen : null
+        ignoreUnknownSignals: true
+        onSentDestinationChanged: root.takeSentDestination()
     }
     // "Marienplatz, Marienplatz 8, München" -> title + rest.
     // Older recents hold Nominatim's full display_name; a house number alone
@@ -293,6 +327,11 @@ Rectangle {
     Binding { target: realMap.item; property: "routeColor"; value: root.routeColor; when: realMap.status === Loader.Ready }
     Binding { target: realMap.item; property: "markerColor"; value: root.hl; when: realMap.status === Loader.Ready }
     Binding { target: realMap.item; property: "fontFamily"; value: Theme.fontFamily; when: realMap.status === Loader.Ready }
+    // Where a whole route is laid out: the part of the map no card covers.
+    Binding { target: realMap.item; property: "viewArea"; when: realMap.status === Loader.Ready
+              value: Qt.rect((mapChrome.x + mapChrome.fitRect.x) * root.carScale,
+                             (mapChrome.y + mapChrome.fitRect.y) * root.carScale,
+                             mapChrome.fitRect.width * root.carScale, mapChrome.fitRect.height * root.carScale) }
     // The map credit in the free area's bottom corner, under the speed badge.
     Binding { target: realMap.item; property: "creditRightMargin"; when: realMap.status === Loader.Ready
               value: Math.round(root.width - (root.freeX + root.freeW - Theme.paddingMedium) * root.carScale) }
@@ -315,11 +354,42 @@ Rectangle {
         transformOrigin: Item.TopLeft
         palette.colorScheme: root.night ? Theme.LightOnDark : Theme.DarkOnLight
 
-        // Tap the map (in split view) to expand it full-screen.
+        // A finger on the map: a drag moves it (the car's marker stays on
+        // its road, and a button comes up to go back to it), a long press
+        // picks the place under it, a tap in split view expands the map and
+        // a tap on a route of the preview chooses that one.
         MouseArea {
+            id: mapTouch
+            objectName: "mapTouch"
             x: root.freeX; y: root.freeY; width: root.freeW; height: root.freeH
-            enabled: root.onDash && !root.mapExpanded
-            onClicked: root.mapExpanded = true
+            enabled: root.onDash && !root.searching && !root.showQueue
+            property real lastX: 0
+            property real lastY: 0
+            property bool moved: false
+            property bool held: false
+            // this area's units -> the map's pixels
+            function mx(v) { return (mapTouch.x + v) * root.carScale }
+            function my(v) { return (mapTouch.y + v) * root.carScale }
+            onPressed: { lastX = mouse.x; lastY = mouse.y; moved = false; held = false }
+            onPositionChanged: {
+                if (!pressed || !root.navMap || held) return
+                if (!moved && Math.abs(mouse.x - lastX) < Theme.startDragDistance
+                           && Math.abs(mouse.y - lastY) < Theme.startDragDistance) return
+                moved = true
+                root.navMap.panBy(mx(lastX), my(lastY), mx(mouse.x), my(mouse.y))
+                lastX = mouse.x; lastY = mouse.y
+            }
+            onPressAndHold: {
+                if (moved || !root.navMap || root.navMap.previewing) return
+                held = true
+                root.mapExpanded = true
+                root.navMap.dropPin(mx(mouse.x), my(mouse.y))
+            }
+            onClicked: {
+                if (moved || held) return
+                if (!root.mapExpanded) root.mapExpanded = true
+                else if (root.navMap) root.navMap.previewTapAt(mx(mouse.x), my(mouse.y))
+            }
         }
 
         MapChrome {

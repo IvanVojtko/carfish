@@ -4,7 +4,12 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
-## Unreleased
+## 1.0.0-rc1 (2026-12-21)
+
+A release candidate for 1.0.0: the car screen is rebuilt as a Sailfish
+screen, the map answers to a finger, routes are shown before they are driven,
+and the phone does much less work for the car picture. The RPM is
+`carfish-1.0.0-rc1.aarch64.rpm`.
 
 ### Changes
 - **The car screen is now a Sailfish screen.** The whole car UI is rebuilt
@@ -43,19 +48,106 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **Phone, on the car screen.** The contact search now has a keyboard (it
   had a field but nothing to type with), and during a call a keypad button
   opens the dial pad for menus and voicemail.
+- **The map answers to a finger.** Drag it to look around: the car's arrow
+  stays on its road and a lit button above the zoom buttons brings the map
+  back to the car. While you are being guided and the car is moving, the
+  map goes back by itself 20 seconds after you let it be. A long press picks
+  the place under the finger: a card names it and *Route* shows the way
+  there. A new button during guidance shows the whole of the route that is
+  left. Dragging works in the 3D view too. (Two-finger zoom is not there:
+  the zoom buttons are.)
+- **Routes are shown before they are driven.** Picking a destination (from
+  the search, a saved place, a long press on the map) lays the way there out
+  on the map with up to two other routes: each with its time, arrival,
+  length, main road, traffic delay and, in an electric car, the charge on
+  arrival. Tap a route in the list or on the map to choose it, then *Start*.
+  Left alone, the first route starts by itself after 10 seconds; touching
+  the list or the map stops the countdown. A charging stop added during a
+  trip still starts at once.
+- **Avoid toll roads, motorways, ferries.** Three switches under *Routes* in
+  the car's Settings. They work with TomTom routing. The public
+  OpenStreetMap routing servers cannot leave roads out: with those the
+  routes stay as they are (the screen says so).
+- **Destinations from the phone.** *Destination* on the phone's main screen
+  searches with the phone's own keyboard, or picks Home, Work or a recent
+  destination, and sends the place to the car screen, which shows the routes
+  there. With no car connected the place is kept for two hours and opens
+  when one connects.
+- **geo: links.** Carfish offers itself for `geo:` links, so a place opened
+  from another app can go to the car the same way (one that only names an
+  address opens the Destination search). If another map app is installed,
+  which of them opens such links is the system's choice:
+  `xdg-mime default carfish-open-url.desktop x-scheme-handler/geo` picks
+  Carfish.
 
 - **Size.** *Size* in the car's Settings makes everything on the car screen
   smaller or larger (80 to 130 %), for a car whose screen comes out too
   small or too large for your eyes. A small screen has little room to grow.
+- **The phone works less for the car picture.** The car screen is drawn and
+  encoded when something on it changes (then a few frames more, and about one
+  a second while nothing does). Before, 30 pictures a second were made and
+  encoded whatever the screen showed. Encoding and the colour conversion
+  before it also moved off the thread the car UI runs on, and the conversion
+  got several times faster.
+- **Hardware video encoder.** Where the phone has one Carfish can use, the
+  phone's own H.264 encoder now makes the car picture, in place of the
+  encoder Carfish brings along. Not every phone's encoder is any use for
+  this: one that gives the car no picture within three seconds (or a picture
+  cars need not be able to show) is given up for Carfish's own, and
+  *Hardware video encoder* on the phone's main screen goes off and says why.
+  It also goes off if Carfish or the phone stopped while the encoder was
+  starting. The same switch turns it off by hand; switching it back on tries
+  it first with two seconds of test pictures, and it only goes on if video
+  came out. A phone's encoder cannot be asked for a full picture when the car
+  wants one (when it first shows Android Auto, or comes back to it), so
+  Carfish starts the encoder anew at that moment: against the test head unit
+  the picture is there a quarter to half a second after the car asks. It has
+  run in one car (a Hyundai, over USB); that quick first picture has only
+  been measured against the test head unit so far.
+
+  What the car picture costs the phone, as a share of one processor core,
+  for the whole of Carfish. Measured on a Jolla Phone at 1920x1080 against
+  the test head unit:
+
+  | The car screen shows | 0.7.0 | 1.0.0-rc1, Carfish's encoder | 1.0.0-rc1, hardware encoder |
+  |---|---|---|---|
+  | A still screen | 77 % | 8 to 20 % | 6 to 11 % |
+  | The map moving in every frame | 88 % | 94 to 100 % | 73 % |
+
+  With the map moving all the time, Carfish's own encoder takes as much as
+  before in total, but 68 % of it is now on the encoder's thread and the car
+  UI is left with 24 % where it had nearly the whole core. With the hardware
+  encoder the phone's fast cores ran at 0.9 GHz on average, against 2.2 GHz
+  with Carfish's encoder.
 - **Speed tolerance.** *Speed limit* in the car's Settings sets how far over
   a posted limit (0 to 20 km/h) the speed may go before the chip turns red,
   for countries that enforce limits with a tolerance. It starts at none.
 
 ### Fixes
+- **A route survives a look at the car's own screens.** Leaving Android Auto
+  for the car's settings, radio or reversing camera and coming back cancelled
+  a running route, and put the screen back on its first page. The car screen
+  is now kept while the car shows its own: guidance goes on in the meantime
+  (the instrument cluster still gets its turns), and the route, the open
+  page and a search in progress are there when Android Auto is shown again.
 - The system bus rejected Carfish's policy file for the car's WiFi (a
   malformed comment in it), so the permission it grants was never applied.
+- Wireless: no internet on the phone while on the car's WiFi when mobile data
+  was not connected at the moment of joining. The helper now writes what the
+  mobile data connection is doing to the log and asks the system to connect
+  it, where before it waited in silence.
+- Wireless: the phone leaves the car's WiFi whenever Android Auto lets go of
+  it, and the helper carries a car WiFi session over its own restart; before,
+  the phone could stay on the car's network, which has no internet.
 
 ### For developers
+- During a session the log has a line every 10 s with what the video
+  encoder did: frames, and the time a frame took to convert and to encode.
+- The log's `video config` lines name the codec of every video mode a head
+  unit offers (H.264, H.265, ...), to see which cars offer more than H.264.
+- `carfish --headless --test-hw-encoder` tries the hardware encoder from a
+  shell (size with `--preview-size`, 1920x1080 if not given), keeps what it
+  made as `~/carfish-hwtest.h264` and changes no setting.
 - `app/tools/shots/carshots.sh` makes stills of every car screen from a real
   build in the SDK's emulator (or on a phone), with sample data and a fixed
   sample position, for several screen sizes, day and night. Its test scene
@@ -65,6 +157,10 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   `app/tools/shots/designpage.py`. A workflow publishes it to GitHub Pages on
   every push to main, rebuilding the page around the stills that are checked
   in (making new stills needs the emulator, so that stays a manual step).
+- `carshots.sh` knows four more states (`panned`, `overview`, `preview`,
+  `pin`), and the tap test drags, long-presses and checks that the place
+  under a dragging finger stays under it (`carScreen.swipe()` and `hold()`,
+  preview only, beside `tap()`).
 - The car UI needs Sailfish Silica, so the desktop build no longer shows it
   (`run_sim.sh`, `carfish-preview`): use the emulator.
 

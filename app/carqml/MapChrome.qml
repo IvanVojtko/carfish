@@ -11,6 +11,15 @@ Item {
     readonly property var map: chrome.car ? chrome.car.navMap : null
     readonly property bool nav: chrome.car ? chrome.car.navigating : false
     readonly property bool mirrored: chrome.car ? chrome.car.rhd : false
+    // The way to a place is on show, to be started or not (TileMap.previewTo):
+    // its card takes the place of the turn and the trip.
+    readonly property bool previewing: !!chrome.map && chrome.map.previewing
+    // A place picked on the map by a long press, or null.
+    readonly property var pinned: chrome.map ? chrome.map.pin : null
+    // The map was moved away from the car.
+    readonly property bool panned: !!chrome.map && chrome.map.panned
+    // The trip card and what stacks on it.
+    readonly property bool trip: chrome.nav && !chrome.previewing && !chrome.pinned
     // The trip card had to go above the speed chip (a narrow map): CarMain
     // then keeps the car in the gap between the turn card and the trip card.
     readonly property bool tripStacked: tripCard.visible && tripCard.stacked
@@ -30,6 +39,31 @@ Item {
     // Canvas drawings are painted in car pixels and scaled back, so they stay
     // sharp whatever the UI's scale.
     readonly property real k: chrome.car ? chrome.car.carScale : 1
+    // Where a card w wide and h high sits at the bottom, beside the buttons:
+    // on the bottom edge, or above the speed chip when the two would meet.
+    function bottomY(w, h) {
+        var x = chrome.cardX(w)
+        var meets = speedChip.visible && x < speedChip.x + speedChip.width + chrome.gap
+                    && speedChip.x < x + w + chrome.gap
+        return meets ? speedChip.y - h - Theme.paddingMedium : chrome.height - h - chrome.bottomGap
+    }
+    // The part of the map no card covers (in this item's units), where a
+    // whole route is laid out: beside the cards, or above the bottom one,
+    // whichever is larger.
+    readonly property rect fitRect: {
+        var card = chrome.previewing ? previewCard : (chrome.trip ? tripCard : null)
+        if (!card) return Qt.rect(0, 0, width, height)
+        var withTurn = chrome.nav && !chrome.previewing
+        var edge = chrome.mirrored ? (withTurn ? Math.min(card.x, turnCard.x) : card.x)
+                                   : (withTurn ? Math.max(card.x + card.width, turnCard.x + turnCard.width)
+                                               : card.x + card.width)
+        var sideW = chrome.mirrored ? edge - chrome.gap : width - edge - chrome.gap
+        var top = withTurn ? turnCard.y + turnCard.height + chrome.gap : 0
+        var aboveH = card.y - chrome.gap - top
+        if (sideW * height >= width * aboveH)
+            return Qt.rect(chrome.mirrored ? 0 : edge + chrome.gap, 0, Math.max(1, sideW), height)
+        return Qt.rect(0, top, width, Math.max(1, aboveH))
+    }
 
     // One lane arrow (TileMap.nextLanes shapes) into a w x h lane icon: a
     // stem from the bottom centre that bends the way the lane goes.
@@ -131,7 +165,7 @@ Item {
             visible: chrome.map !== null
             width: chrome.btn; height: width
             readonly property bool down: pressed && containsMouse
-            readonly property real mapRot: (chrome.map && chrome.map.headingUp) ? -chrome.map._dispHeading : 0
+            readonly property real mapRot: chrome.map ? chrome.map._rot : 0
             readonly property bool tilted: chrome.map !== null && chrome.map._tilted
             onClicked: if (chrome.car.hasCar) {
                 if (!carScreen.mapHeadingUp) carScreen.mapHeadingUp = true
@@ -180,9 +214,38 @@ Item {
         }
         CarRoundButton {
             car: chrome.car
-            visible: !chrome.nav // the trip card has its own search button
+            visible: !chrome.nav && !chrome.previewing // the trip card has its own search button
             icon.source: "image://theme/icon-m-search"
             onClicked: chrome.car.openSearch()
+        }
+        // The whole of what is left of the route, north-up; the button below
+        // (or driving on for a while) goes back to the car.
+        CarRoundButton {
+            objectName: "overview"
+            car: chrome.car
+            visible: chrome.nav && !chrome.previewing
+            icon.source: "image://theme/icon-m-scale"
+            onClicked: if (chrome.map) chrome.map.showOverview()
+        }
+    }
+
+    // Back to the car: there only while the map is somewhere else (dragged
+    // there, or showing the whole route). Lit, so it is found at a glance.
+    CarRoundButton {
+        id: recenterBtn
+        objectName: "recenter"
+        car: chrome.car
+        visible: chrome.panned && !chrome.previewing
+        active: true
+        x: chrome.colX
+        y: zoomPill.y - height - Theme.paddingMedium
+        icon.source: "image://theme/icon-m-whereami"
+        onClicked: if (chrome.map) chrome.map.recenter()
+        Rectangle {   // a ring in the highlight colour
+            anchors.fill: parent; radius: width / 2
+            color: "transparent"
+            border.width: Math.max(2, Math.round(Theme.paddingSmall / 2))
+            border.color: chrome.car ? chrome.car.hl : "transparent"
         }
     }
 
@@ -228,7 +291,7 @@ Item {
     MouseArea {
         id: searchField
         objectName: "whereTo"
-        visible: !chrome.nav
+        visible: !chrome.nav && !chrome.previewing
         width: Math.min(chrome.cardMaxW, Theme.buttonWidthLarge)
         height: chrome.btn
         x: chrome.cardX(width); y: chrome.gap
@@ -341,7 +404,7 @@ Item {
     // highlight colour, and the street to turn onto.
     Rectangle {
         id: turnCard
-        visible: chrome.nav
+        visible: chrome.nav && !chrome.previewing
         x: chrome.cardX(width); y: chrome.gap
         width: Math.min(chrome.cardMaxW,
                         Math.max(Theme.buttonWidthMedium,
@@ -479,7 +542,7 @@ Item {
     // "distance · arrival · battery", and a row of route buttons.
     Rectangle {
         id: tripCard
-        visible: chrome.nav
+        visible: chrome.trip
         x: chrome.cardX(width)
         // Beside the speed chip when both fit along the bottom (most
         // screens); on a narrow map the card sits above the chip instead.
@@ -612,7 +675,7 @@ Item {
     MouseArea {
         id: lowBattCard
         readonly property int pct: chrome.map ? chrome.map.evArrivalPct : -1
-        visible: chrome.nav && pct >= 0 && pct <= 10 && !(chrome.map && chrome.map.finalDest)
+        visible: chrome.trip && pct >= 0 && pct <= 10 && !(chrome.map && chrome.map.finalDest)
         x: chrome.mirrored ? tripCard.x + tripCard.width - width : tripCard.x
         y: tripCard.y - height - Theme.paddingMedium
         height: chrome.noteH
@@ -656,7 +719,7 @@ Item {
             }
         }
         NumberAnimation { id: fasterTimer; target: fasterCard; property: "remain"; from: 1; to: 0 }
-        visible: chrome.nav && !!offer
+        visible: chrome.trip && !!offer
         x: chrome.mirrored ? tripCard.x + tripCard.width - width : tripCard.x
         y: (lowBattCard.visible ? lowBattCard.y : (stopCard.visible ? stopCard.y : tripCard.y))
            - height - Theme.paddingMedium
@@ -701,7 +764,7 @@ Item {
     // Heading to a charging stop: say where the trip continues afterwards.
     Rectangle {
         id: stopCard
-        visible: chrome.nav && chrome.map !== null && !!chrome.map.finalDest
+        visible: chrome.trip && chrome.map !== null && !!chrome.map.finalDest
         x: chrome.mirrored ? tripCard.x + tripCard.width - width : tripCard.x
         y: tripCard.y - height - Theme.paddingMedium
         height: chrome.noteH
@@ -731,7 +794,8 @@ Item {
     // After a charging stop: one tap continues to the original destination.
     MouseArea {
         id: resumeCard
-        visible: !chrome.nav && chrome.map !== null && !!chrome.map.resumeDest
+        visible: !chrome.nav && !chrome.previewing && !chrome.pinned
+                 && chrome.map !== null && !!chrome.map.resumeDest
         x: chrome.cardX(width)
         y: chrome.height - height - chrome.bottomGap
         height: Theme.itemSizeLarge
@@ -762,6 +826,243 @@ Item {
             icon.source: "image://theme/icon-m-cancel"
             icon.width: Theme.iconSizeSmallPlus; icon.height: icon.width
             onClicked: chrome.map.resumeDest = null
+        }
+    }
+
+    // --------------------------------------------------- a place on the map
+    // A long press picked a place: its name (from OpenStreetMap, once it is
+    // in), and the way there.
+    Rectangle {
+        id: pinCard
+        objectName: "pinCard"
+        visible: !!chrome.pinned && !chrome.previewing
+        width: Math.min(chrome.cardMaxW, Math.round(Theme.buttonWidthLarge * 1.15))
+        height: Theme.itemSizeLarge
+        x: chrome.cardX(width)
+        y: chrome.bottomY(width, height)
+        radius: chrome.cardRadius
+        color: chrome.car ? chrome.car.glass : "transparent"
+        border.width: chrome.car ? chrome.car.edgeW : 0; border.color: chrome.car ? chrome.car.glassEdge : "transparent"
+        MouseArea { anchors.fill: parent }   // taps on the card are not taps on the map
+        Column {
+            anchors { left: parent.left; leftMargin: Theme.paddingLarge
+                      right: pinGo.left; rightMargin: Theme.paddingMedium
+                      verticalCenter: parent.verticalCenter }
+            Label {
+                width: parent.width
+                truncationMode: TruncationMode.Fade
+                text: chrome.pinned ? chrome.pinned.title : ""
+            }
+            Label {
+                width: parent.width
+                truncationMode: TruncationMode.Fade
+                color: palette.secondaryColor; font.pixelSize: Theme.fontSizeExtraSmall
+                text: chrome.pinned ? chrome.pinned.sub : ""
+            }
+        }
+        // "Route": a pill in the highlight colour (a Silica Button would
+        // take half the card).
+        MouseArea {
+            id: pinGo
+            objectName: "pinGo"
+            anchors { right: pinClose.left; verticalCenter: parent.verticalCenter }
+            width: pinGoLabel.implicitWidth + Theme.paddingLarge * 2
+            height: Theme.itemSizeExtraSmall
+            readonly property bool down: pressed && containsMouse
+            onClicked: if (chrome.pinned) chrome.car.previewPlace(chrome.pinned.coord, chrome.pinned.label, true)
+            Rectangle {
+                anchors.fill: parent; radius: height / 2
+                color: Theme.rgba(chrome.car.pal.highlightBackgroundColor, pinGo.down ? 0.6 : 0.35)
+            }
+            Label {
+                id: pinGoLabel
+                anchors.centerIn: parent
+                color: palette.highlightColor
+                text: "Route"
+            }
+        }
+        IconButton {
+            id: pinClose
+            objectName: "pinClose"
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            width: Theme.itemSizeSmall; height: parent.height
+            icon.source: "image://theme/icon-m-cancel"
+            icon.width: Theme.iconSizeSmallPlus; icon.height: icon.width
+            onClicked: chrome.map.clearPin()
+        }
+    }
+
+    // ------------------------------------------------------- route preview
+    // The way to a place before it is driven: the destination, the routes
+    // on offer (a tap picks one, on the list or on its line), and Start.
+    // Picked from a list, the route starts by itself when the bar along the
+    // card's foot has run down, like a Silica remorse timer; touching the
+    // list or the map stops that.
+    Rectangle {
+        id: previewCard
+        objectName: "previewCard"
+        visible: chrome.previewing
+        readonly property var routes: chrome.previewing ? chrome.map.previewRoutes : []
+        readonly property int sel: chrome.previewing ? chrome.map.previewSel : 0
+        readonly property real headH: Theme.itemSizeSmall
+        readonly property real rowH: Theme.itemSizeSmall
+        readonly property real footH: Theme.itemSizeSmall + Theme.paddingSmall
+        // Set out in numbers, not by a Column: the map fits the routes into
+        // what the card leaves free in the same turn as the card changes.
+        width: Math.min(chrome.cardMaxW, Theme.buttonWidthLarge)
+        height: headH + Math.max(1, routes.length) * rowH + footH
+        x: chrome.cardX(width)
+        y: chrome.bottomY(width, height)
+        radius: chrome.cardRadius
+        color: chrome.car ? chrome.car.glass : "transparent"
+        border.width: chrome.car ? chrome.car.edgeW : 0; border.color: chrome.car ? chrome.car.glassEdge : "transparent"
+        MouseArea { anchors.fill: parent }   // taps on the card are not taps on the map
+
+        // The countdown to an unprompted start.
+        property real remain: 1
+        readonly property bool counting: chrome.previewing && chrome.map.previewAuto && routes.length > 0
+        onCountingChanged: {
+            countdown.stop()
+            remain = 1
+            if (counting) countdown.start()
+        }
+        NumberAnimation {
+            id: countdown
+            target: previewCard; property: "remain"; from: 1; to: 0; duration: 10000
+            onStopped: if (previewCard.counting && previewCard.remain <= 0) chrome.map.startPreview()
+        }
+
+        // the destination
+        Item {
+            width: parent.width; height: previewCard.headH
+            Icon {
+                id: previewIcon
+                x: Theme.paddingLarge
+                anchors.verticalCenter: parent.verticalCenter
+                width: Theme.iconSizeSmallPlus; height: width
+                source: "image://theme/icon-m-location"
+                highlighted: true
+            }
+            Column {
+                anchors { left: previewIcon.right; leftMargin: Theme.paddingMedium
+                          right: previewClose.left; verticalCenter: parent.verticalCenter }
+                readonly property var names: chrome.previewing ? chrome.car.splitLabel(chrome.map.previewLabel)
+                                                               : ({ title: "", sub: "" })
+                Label {
+                    width: parent.width
+                    truncationMode: TruncationMode.Fade
+                    text: parent.names.title
+                }
+                Label {
+                    width: parent.width
+                    visible: text.length > 0
+                    truncationMode: TruncationMode.Fade
+                    color: palette.secondaryColor; font.pixelSize: Theme.fontSizeExtraSmall
+                    text: parent.names.sub
+                }
+            }
+            IconButton {
+                id: previewClose
+                objectName: "previewCancel"
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                width: Theme.itemSizeSmall; height: parent.height
+                icon.source: "image://theme/icon-m-cancel"
+                icon.width: Theme.iconSizeSmallPlus; icon.height: icon.width
+                onClicked: chrome.map.cancelPreview()
+            }
+        }
+        // the routes
+        Repeater {
+            model: previewCard.routes
+            BackgroundItem {
+                id: routeRow
+                objectName: "previewRoute" + index
+                readonly property bool chosen: index === previewCard.sel
+                // Traffic on this route: amber from 3 minutes of it, red from 10.
+                readonly property int delayMin: modelData.delay ? Math.round(modelData.delay / 60) : 0
+                // An electric car's charge when it gets there this way.
+                readonly property int battery: {
+                    if (!chrome.car.hasCar || !carScreen.evElectric || carScreen.evRange <= 0 || carScreen.evLevel < 0)
+                        return -1
+                    return Math.max(0, Math.min(100, Math.round(
+                        carScreen.evLevel * (carScreen.evRange - modelData.distance / 1000) / carScreen.evRange)))
+                }
+                y: previewCard.headH + index * previewCard.rowH
+                width: previewCard.width; height: previewCard.rowH
+                _screenMargin: 0
+                highlighted: down || chosen
+                onClicked: chrome.map.selectPreview(index)
+                Rectangle {   // the chosen one's mark at the card's edge
+                    visible: routeRow.chosen
+                    x: chrome.mirrored ? parent.width - width : 0
+                    y: Theme.paddingSmall; height: parent.height - y * 2
+                    width: Theme.paddingSmall; radius: width / 2
+                    color: chrome.car.hl
+                }
+                Label {
+                    id: routeTime
+                    x: Theme.paddingLarge + Theme.paddingSmall
+                    y: Math.round(parent.height * 0.08)
+                    font.pixelSize: Theme.fontSizeLarge
+                    color: routeRow.delayMin >= 10 ? chrome.car.danger
+                           : routeRow.delayMin >= 3 ? chrome.car.caution
+                           : routeRow.chosen ? palette.highlightColor : palette.primaryColor
+                    text: chrome.map ? chrome.map._fmtTime(modelData.duration) : ""
+                }
+                Label {
+                    anchors { left: routeTime.right; leftMargin: Theme.paddingMedium
+                              right: parent.right; rightMargin: Theme.paddingLarge
+                              baseline: routeTime.baseline }
+                    horizontalAlignment: Text.AlignRight
+                    truncationMode: TruncationMode.Fade
+                    color: palette.secondaryColor; font.pixelSize: Theme.fontSizeSmall
+                    text: chrome.map ? Qt.formatTime(new Date(Date.now() + modelData.duration * 1000), "hh:mm") : ""
+                }
+                Label {
+                    x: routeTime.x
+                    y: Math.round(parent.height * 0.56)
+                    width: parent.width - x - Theme.paddingLarge
+                    truncationMode: TruncationMode.Fade
+                    color: palette.secondaryColor; font.pixelSize: Theme.fontSizeExtraSmall
+                    text: {
+                        if (!chrome.map) return ""
+                        var bits = [ chrome.map._fmtDist(modelData.distance) ]
+                        if (modelData.via) bits.push(modelData.via)
+                        if (routeRow.delayMin >= 1) bits.push(routeRow.delayMin + " min delay")
+                        if (routeRow.battery >= 0) bits.push(routeRow.battery + "% on arrival")
+                        return bits.join("  ·  ")
+                    }
+                }
+            }
+        }
+        // no routes (yet)
+        Label {
+            visible: previewCard.routes.length === 0
+            x: Theme.paddingLarge + Theme.paddingSmall
+            y: previewCard.headH + (previewCard.rowH - height) / 2
+            width: parent.width - x * 2
+            truncationMode: TruncationMode.Fade
+            color: palette.secondaryColor
+            text: !chrome.previewing ? "" : (chrome.map.previewBusy ? "Finding routes…" : chrome.map.previewNote)
+        }
+        // start
+        Button {
+            id: previewStart
+            objectName: "previewStart"
+            x: Theme.paddingLarge
+            y: previewCard.height - previewCard.footH + (previewCard.footH - Theme.paddingSmall - height) / 2
+            width: parent.width - x * 2
+            enabled: previewCard.routes.length > 0
+            text: previewCard.counting ? "Start  ·  " + Math.max(1, Math.ceil(previewCard.remain * 10)) : "Start"
+            onClicked: chrome.map.startPreview()
+        }
+        Rectangle {
+            visible: previewCard.counting
+            x: chrome.cardRadius; y: parent.height - height
+            width: (parent.width - chrome.cardRadius * 2) * previewCard.remain
+            height: Math.max(2, Math.round(Theme.paddingSmall / 2))
+            radius: height / 2
+            color: chrome.car ? chrome.car.hl : "transparent"
         }
     }
 }

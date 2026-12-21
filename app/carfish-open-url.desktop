@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Carfish
+Icon=carfish
+NoDisplay=true
+Exec=carfish
+# geo: links (a place shared from another app) go to the car screen: the
+# system hands them to the running app, or starts it, over D-Bus.
+MimeType=x-scheme-handler/geo;
+X-Maemo-Service=org.carfish.App
+X-Maemo-Object-Path=/org/carfish/App
+X-Maemo-Method=org.carfish.App1.OpenUrl
+
+[X-Sailjail]
+Sandboxing=Disabled

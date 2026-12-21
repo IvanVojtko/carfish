@@ -26,11 +26,26 @@ Baseline, which is what head units require. On the desktop build it links the
 system `openh264` instead. GStreamer encoders (`v4l2h264enc`, `x264enc`, …) are
 kept as a fallback if openh264 ever fails to initialise.
 
-The MediaTek hardware encoder is **not** used: on current devices it is a
-Codec2-only component (`c2.mtk.avc.encoder`), and gst-droid's `droidvenc` drives
-it through a legacy metadata-input path that Codec2 rejects (`configure()` →
-`BAD_VALUE`) — a limitation inside the Android-side `droidmedia`/`gst-droid`
-system libraries that can't be fixed from the app SDK.
+Frames are made on demand: `CarScreen` draws when the scene changed (then a
+few settling frames, then about one a second), reads the pixels straight off
+the GPU, and `VideoSource` converts and encodes them on a thread of its own.
+
+**Hardware encoder.** Unless *Hardware video encoder* is off (the user
+switched it off, or it failed with a car and Carfish did), and where the phone
+has gecko-camera and a plugin for it,
+`HwEncoder` (`src/media/hwencoder.cpp`) encodes through gecko-camera, the
+library Sailfish OS's browser uses for video calls; on a phone with an Android
+base that is the hardware codec, fed with plain YUV frames. The library is
+loaded at run time (only its two interface headers are in
+`thirdparty/gecko-camera`), so nothing is linked or required. The codec is set
+up and fed on the encoder thread, a watchdog gives it three seconds to show a
+Baseline key frame, and a thread stuck inside a codec is left behind: either
+way the software encoder takes over. `carfish --headless --test-hw-encoder`
+tries it without a car.
+
+gst-droid's `droidvenc` is **not** the way in: it drives the encoder through a
+metadata-input path that MediaTek's Codec2 component (`c2.mtk.avc.encoder`)
+rejects (`configure()` → `BAD_VALUE`), and one colour format froze a phone.
 
 > Building the bundled encoder needs `make` and a C compiler in the target — the
 > top-level `project()` enables C so `CMAKE_C_COMPILER` is set (openh264's arm64

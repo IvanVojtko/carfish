@@ -16,6 +16,7 @@ class QImage;
 
 class AppRegistry;
 class CarScreen;
+class HwEncoderTest;
 class TileStore;
 class DoomGame;
 class MprisController;
@@ -64,6 +65,17 @@ class Controller : public QObject
     Q_PROPERTY(QString mediaApp READ mediaApp WRITE setMediaApp NOTIFY mediaAppChanged)
     // Open Carfish and start wired Android Auto when a USB cable is plugged in.
     Q_PROPERTY(bool usbAutoStart READ usbAutoStart WRITE setUsbAutoStart NOTIFY usbAutoStartChanged)
+    // The car picture encoded by the phone's hardware H.264 encoder instead
+    // of the bundled software one. On where the phone has one, until it
+    // proves no use: an encoder that gives a car no picture is given up for
+    // the software encoder and switched off here. Switching it back on
+    // tries it first (hwEncoderTesting), and it only goes on if video came
+    // out. hwEncoderNote says why it is off, or how the try went.
+    // hwEncoderPossible: the phone has what it takes.
+    Q_PROPERTY(bool hwEncoder READ hwEncoder WRITE setHwEncoder NOTIFY hwEncoderChanged)
+    Q_PROPERTY(bool hwEncoderTesting READ hwEncoderTesting NOTIFY hwEncoderChanged)
+    Q_PROPERTY(QString hwEncoderNote READ hwEncoderNote NOTIFY hwEncoderChanged)
+    Q_PROPERTY(bool hwEncoderPossible READ hwEncoderPossible CONSTANT)
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
     // The map tile provider: one of tileProviders ([{id, name, about,
@@ -84,6 +96,14 @@ class Controller : public QObject
     Q_PROPERTY(QString tileUrl READ tileUrl WRITE setTileUrl NOTIFY tileUrlChanged)
     Q_PROPERTY(QString routingUrl READ routingUrl WRITE setRoutingUrl NOTIFY routingUrlChanged)
     Q_PROPERTY(double batteryCapacityKwh READ batteryCapacityKwh WRITE setBatteryCapacityKwh NOTIFY batteryCapacityKwhChanged)
+    // The car map's saved places, for the phone's Destination page:
+    // places = {home: {label, lat, lon}, work: {...}}, recentPlaces newest first.
+    Q_PROPERTY(QVariantMap places READ places NOTIFY placesChanged)
+    Q_PROPERTY(QVariantList recentPlaces READ recentPlaces NOTIFY placesChanged)
+    // A destination sent to the car that no car screen has taken yet
+    // ({label, lat, lon}; empty = none). Kept for two hours, also across a
+    // restart, so it can be sent before getting into the car.
+    Q_PROPERTY(QVariantMap sentDestination READ sentDestination NOTIFY sentDestinationChanged)
     // Car screen adjustments (Settings > Car screen), kept per car: for the
     // connected car, else the last one ("" before any car connected).
     Q_PROPERTY(QString screenCar READ screenCar NOTIFY screenCarChanged)
@@ -130,6 +150,15 @@ public:
     void setMediaApp(const QString &id);
     bool usbAutoStart() const;
     void setUsbAutoStart(bool on);
+    bool hwEncoder() const;
+    void setHwEncoder(bool on);
+    bool hwEncoderTesting() const { return m_hwTest != nullptr; }
+    QString hwEncoderNote() const;
+    bool hwEncoderPossible() const;
+    // Try the hardware encoder with test pictures of `size`; hwEncoderTested()
+    // has the outcome. apply: switch the setting on if it worked. savePath:
+    // keep the H.264 it made there.
+    void testHwEncoder(const QSize &size, bool apply, const QString &savePath = QString());
     // Automatic start (carfish-autostartd tells us over D-Bus, see AppAdaptor).
     // A car connected: mode "usb" (cable plugged into a USB host) or "wireless"
     // (a Bluetooth device whose rule is wireless; device = its BlueZ path).
@@ -198,6 +227,21 @@ public:
     // head unit. No transport, no session, no credentials needed.
     Q_INVOKABLE void startPreview(const QSize &size = QSize(1920, 1080), int fps = 5, int density = 0);
     Q_INVOKABLE void refreshCertStatus();
+    QVariantMap places() const;
+    QVariantList recentPlaces() const;
+    QVariantMap sentDestination() const;
+    // Sends a place to the car screen, which shows the routes there.
+    Q_INVOKABLE void sendDestination(const QString &label, double lat, double lon);
+    Q_INVOKABLE void clearSentDestination();
+    // Where the car map last was ({lat, lon}; empty = never): places near
+    // it come first in the Destination page's search.
+    Q_INVOKABLE QVariantMap mapPosition() const;
+    // Links opened with Carfish (geo:). One with coordinates goes to the car;
+    // one that only names a place opens the Destination page's search.
+    void openUrls(const QStringList &urls);
+    // geo:<lat>,<lon>[?q=<lat>,<lon>(<label>)] and geo:0,0?q=<address>.
+    // True when it holds a place (lat, lon, label) or a query to search for.
+    static bool parseGeoUri(const QString &url, double *lat, double *lon, QString *label, QString *query);
     Q_INVOKABLE void refreshApps();
     Q_INVOKABLE QString appName(const QString &id) const;
     Q_INVOKABLE bool launchApp(const QString &id);
@@ -217,6 +261,8 @@ signals:
     void mediaAppChanged();
     void btCarsChanged();
     void usbAutoStartChanged();
+    void hwEncoderChanged();
+    void hwEncoderTested(bool works, const QString &detail);
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void tileProviderChanged();
@@ -226,6 +272,11 @@ signals:
     void tileUrlChanged();
     void routingUrlChanged();
     void batteryCapacityKwhChanged();
+    void placesChanged();
+    void sentDestinationChanged();
+    // A link was opened with Carfish: bring the window forward. query: what
+    // to search for on the Destination page ("" = a place went to the car).
+    void linkOpened(const QString &query);
     void screenCarChanged();
     void screenReportChanged();
     void screenAdjustChanged();
@@ -238,6 +289,8 @@ public:
 private:
     void startUsbAuto();                  // wired Android Auto for a plugged cable
     void syncAutostartService();          // the user unit running carfish-autostartd
+    void setHwEncoderState(bool on, const QString &note);
+    void markHwEncoderTrying(bool trying); // see the constructor
     void syncPreferredPlayer();
     void syncMapServers();                 // effective tile/routing URLs to the car map
     void wakeOsmScout();                   // start OSM Scout Server and keep it running
@@ -247,6 +300,7 @@ private:
     void startMirrorLinkSession(const QString &interface, const QString &address);
     QString mirrorLinkUuid();              // stable per install: the car remembers the phone by it
     void endSession(const QString &reason);
+    void releaseCarScene(); // the session is over: end the car UI it left suspended
     void launchBackendApps();
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
     void savePreviewFrame(const QImage &rgba); // write the preview PNG (throttled)
@@ -262,6 +316,10 @@ private:
     bool m_resumeWireless = false;  // USB took over from wireless: go back if no car answers
     QString m_resumeDevice;         // ... to this device
     QTimer m_usbAutoTimer;
+    mutable int m_hwPossible = -1;      // hwEncoderPossible(), -1 = not looked yet
+    HwEncoderTest *m_hwTest = nullptr;  // the hardware encoder is being tried
+    bool m_hwTestApply = false;
+    QTimer m_hwSettled;                 // the hardware encoder has run this long in a session
     int m_usbReconnects = 0;            // automatic USB reconnects in a row
     bool m_usbReconnectPending = false; // one is scheduled (cancelled by Stop)
     QElapsedTimer m_sessionClock;       // since the current session started
@@ -322,6 +380,8 @@ public slots:
     { m_c->carConnected(mode, device, name); }
     void CarDisconnected(const QString &mode, const QString &device)
     { m_c->carDisconnected(mode, device); }
+    // Links handed over by the system (carfish-open-url.desktop).
+    void OpenUrl(const QStringList &urls) { m_c->openUrls(urls); }
 
 private:
     Controller *m_c;

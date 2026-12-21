@@ -48,6 +48,10 @@ static int runHeadless(QGuiApplication &app)
     p.addOption({ QStringLiteral("preview-dpi"),
                   QStringLiteral("The density a head unit would report for the preview, e.g. 160 (default: none)."),
                   QStringLiteral("dpi") });
+    p.addOption({ QStringLiteral("test-hw-encoder"),
+                  QStringLiteral("Try the phone's hardware H.264 encoder with test pictures (size: --preview-size, "
+                                 "default 1920x1080), keep what it made as ~/carfish-hwtest.h264 and exit. "
+                                 "Changes no setting.") });
     p.process(app);
 
     QQmlEngine engine;
@@ -62,6 +66,19 @@ static int runHeadless(QGuiApplication &app)
         controller.setAudioDevice(p.value(QStringLiteral("audio-device")));
     if (p.isSet(QStringLiteral("car-qml")))
         controller.setCarQml(QUrl::fromLocalFile(p.value(QStringLiteral("car-qml"))));
+
+    if (p.isSet(QStringLiteral("test-hw-encoder"))) {
+        QSize size(1920, 1080);
+        const QStringList wh = p.value(QStringLiteral("preview-size")).split(QLatin1Char('x'));
+        if (wh.size() == 2 && wh[0].toInt() > 0 && wh[1].toInt() > 0)
+            size = QSize(wh[0].toInt(), wh[1].toInt());
+        QObject::connect(&controller, &Controller::hwEncoderTested, &app, [&app](bool works, const QString &detail) {
+            fprintf(stderr, "carfish: hardware encoder %s: %s\n", works ? "works" : "not usable", qPrintable(detail));
+            app.exit(works ? 0 : 1);
+        });
+        controller.testHwEncoder(size, false, QDir::homePath() + QStringLiteral("/carfish-hwtest.h264"));
+        return app.exec();
+    }
 
     // Desk preview: render the projected UI and dump PNGs, no transport/session.
     if (p.isSet(QStringLiteral("preview"))) {

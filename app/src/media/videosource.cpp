@@ -1,9 +1,24 @@
 #include "videosource.h"
 
+#include "hwencoder.h"
+
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QLoggingCategory>
 #include <QMetaObject>
+#include <QMutex>
+#include <QThread>
+#include <QTimer>
+#include <QWaitCondition>
+
+#include <atomic>
+#include <functional>
+
+#if defined(__aarch64__) || defined(__ARM_NEON)
+#include <arm_neon.h>
+#define CARFISH_NEON 1
+#endif
 
 // droidvenc's private color-format query (gst-droid gstdroidquery.c).
 #define DROID_COLOR_FORMAT_QUERY "GetDroidVideoColorFormatQuery"
@@ -33,7 +48,8 @@ Q_LOGGING_CATEGORY(lcVideo, "aap.video")
 // out its buffer pool, but the MediaTek Codec2 encoder (c2.mtk.avc.encoder)
 // rejects the configuration (BAD_VALUE) for every color format tried (HAL
 // YV12, YUV420 flexible, planar), and with semi-planar (21) the phone froze
-// and needed a hard reboot. Do not force it on a phone in use.
+// and needed a hard reboot. Do not force it on a phone in use. The hardware
+// encoder that does work is reached another way: see HwEncoder.
 static const char *const kEncoders[][2] = {
     { "v4l2h264enc", "v4l2h264enc name=enc" },
     { "x264enc", "x264enc name=enc tune=zerolatency speed-preset=ultrafast byte-stream=true" },
@@ -42,9 +58,126 @@ static const char *const kEncoders[][2] = {
     { "droidvenc", "droidvenc name=enc" },
 };
 
+namespace {
+
+// A thread that runs one function (QThread::create() came with Qt 5.10).
+class FnThread : public QThread
+{
+public:
+    explicit FnThread(std::function<void()> fn) : m_fn(std::move(fn)) {}
+
+protected:
+    void run() override { m_fn(); }
+
+private:
+    std::function<void()> m_fn;
+};
+
+// RGBX bytes to I420, BT.601 limited range. At 1080p this runs over two
+// million pixels a frame: with NEON, 16 of them at a time. Both paths give
+// the same bytes.
+inline void lumaRow(const quint8 *row, quint8 *yd, int w)
+{
+    int x = 0;
+#ifdef CARFISH_NEON
+    const uint8x8_t cr = vdup_n_u8(66), cg = vdup_n_u8(129), cb = vdup_n_u8(25);
+    const uint8x16_t c16 = vdupq_n_u8(16);
+    for (; x + 16 <= w; x += 16) {
+        const uint8x16x4_t p = vld4q_u8(row + x * 4);
+        uint16x8_t lo = vmull_u8(vget_low_u8(p.val[0]), cr);
+        lo = vmlal_u8(lo, vget_low_u8(p.val[1]), cg);
+        lo = vmlal_u8(lo, vget_low_u8(p.val[2]), cb);
+        uint16x8_t hi = vmull_u8(vget_high_u8(p.val[0]), cr);
+        hi = vmlal_u8(hi, vget_high_u8(p.val[1]), cg);
+        hi = vmlal_u8(hi, vget_high_u8(p.val[2]), cb);
+        // The rounding shift is the scalar path's "+ 128 >> 8".
+        const uint8x16_t y = vcombine_u8(vrshrn_n_u16(lo, 8), vrshrn_n_u16(hi, 8));
+        vst1q_u8(yd + x, vaddq_u8(y, c16));
+    }
+#endif
+    for (; x < w; ++x) {
+        const int r = row[x * 4 + 0], g = row[x * 4 + 1], b = row[x * 4 + 2];
+        yd[x] = quint8(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+    }
+}
+
+// One row of U and of V from two rows of pixels: each 2x2 block averaged.
+inline void chromaRow(const quint8 *r0, const quint8 *r1, quint8 *ud, quint8 *vd, int w)
+{
+    const int cw = w / 2;
+    int x = 0;
+#ifdef CARFISH_NEON
+    const int16x8_t c128 = vdupq_n_s16(128);
+    for (; x + 8 <= cw; x += 8) {
+        const uint8x16x4_t a = vld4q_u8(r0 + x * 8), b = vld4q_u8(r1 + x * 8);
+        const int16x8_t r = vreinterpretq_s16_u16(
+            vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[0]), vpaddlq_u8(b.val[0])), 2));
+        const int16x8_t g = vreinterpretq_s16_u16(
+            vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[1]), vpaddlq_u8(b.val[1])), 2));
+        const int16x8_t bl = vreinterpretq_s16_u16(
+            vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[2]), vpaddlq_u8(b.val[2])), 2));
+        int16x8_t u = vmulq_n_s16(bl, 112);
+        u = vmlsq_n_s16(u, r, 38);
+        u = vmlsq_n_s16(u, g, 74);
+        u = vaddq_s16(vshrq_n_s16(vaddq_s16(u, c128), 8), c128);
+        vst1_u8(ud + x, vqmovun_s16(u));
+        int16x8_t v = vmulq_n_s16(r, 112);
+        v = vmlsq_n_s16(v, g, 94);
+        v = vmlsq_n_s16(v, bl, 18);
+        v = vaddq_s16(vshrq_n_s16(vaddq_s16(v, c128), 8), c128);
+        vst1_u8(vd + x, vqmovun_s16(v));
+    }
+#endif
+    for (; x < cw; ++x) {
+        const int i0 = 2 * x * 4, i1 = qMin(2 * x + 1, w - 1) * 4;
+        const int r = (r0[i0] + r0[i1] + r1[i0] + r1[i1]) >> 2;
+        const int g = (r0[i0 + 1] + r0[i1 + 1] + r1[i0 + 1] + r1[i1 + 1]) >> 2;
+        const int b = (r0[i0 + 2] + r0[i1 + 2] + r1[i0 + 2] + r1[i1 + 2]) >> 2;
+        ud[x] = quint8(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
+        vd[x] = quint8(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+    }
+}
+
+// `top` is the picture's top row and `stride` the way to the row below it
+// (negative for a frame stored bottom row first).
+void rgbxToI420(const quint8 *top, int stride, int w, int h,
+                quint8 *yP, int yStride, quint8 *uP, int uStride, quint8 *vP, int vStride)
+{
+    for (int y = 0; y < h; ++y)
+        lumaRow(top + y * stride, yP + y * yStride, w);
+    for (int y = 0; y < h / 2; ++y)
+        chromaRow(top + 2 * y * stride, top + qMin(2 * y + 1, h - 1) * stride,
+                  uP + y * uStride, vP + y * vStride, w);
+}
+
+} // namespace
+
+// A hardware encoder that has given no picture after this long (ms) is
+// given up. Frames are fed to it all the while.
+static constexpr int kHardwareWaitMs = 3000;
+// How long a hardware encoder gets to stop (ms) before its thread is left
+// behind: a codec that hangs must not take the app with it.
+static constexpr int kHardwareStopMs = 1500;
+// The hardware encoder is started anew for a key frame (renewHardware()) no
+// more often than this (ms): a car that falls behind asks with every frame.
+static constexpr int kHardwareRenewGapMs = 1000;
+
 VideoSource::VideoSource(QObject *parent)
     : QObject(parent)
+    , m_hwWatch(new QTimer(this))
+    , m_hwRenew(new QTimer(this))
 {
+    m_hwWatch->setSingleShot(true);
+    m_hwWatch->setInterval(kHardwareWaitMs);
+    connect(m_hwWatch, &QTimer::timeout, this, [this] {
+        if (m_hwActive && !m_hwProven)
+            fallBackToSoftware(QStringLiteral("it gave no picture in %1 s").arg(kHardwareWaitMs / 1000));
+    });
+    m_hwRenew->setSingleShot(true);
+    connect(m_hwRenew, &QTimer::timeout, this, [this] {
+        if (m_hwKeyWanted)
+            renewHardware();
+    });
 }
 
 VideoSource::~VideoSource()
@@ -81,13 +214,103 @@ static GstPadProbeReturn colorFormatQueryProbe(GstPad *, GstPadProbeInfo *info, 
     return GST_PAD_PROBE_HANDLED;
 }
 
+// One run of the encoder thread, and all the thread works with: the frame
+// waiting for it, the encoder, its buffers. An object of its own, shared with
+// the thread, because a hardware codec can hang: its thread is then left
+// behind with this, and nothing here is used by anyone else again.
+struct VideoSource::Run {
+    // Set before the thread starts.
+    bool hardware = false;
+    QSize size;
+    int fps = 30;
+    int bitrateKbps = 0;
+    int generation = 0;
+    ISVCEncoder *svc = nullptr; // software: made by start(), destroyed with the run
+
+    // The frame waiting (at most one: a newer frame replaces one not taken yet).
+    QMutex lock;
+    QWaitCondition wake;
+    QImage pending;
+    bool pendingBottomUp = false;
+    bool quit = false;
+    int replaced = 0;
+    std::atomic<bool> busy{false};    // a frame is waiting or being converted
+    std::atomic<bool> wantKey{false}; // the next frame is to be an IDR (software)
+    std::atomic<bool> renew{false};   // hardware: a new codec before the next frame
+
+    // The VideoSource, until it lets go of this run (it ended, or was left
+    // behind): what the thread has to say goes through tell().
+    QMutex ownerLock;
+    VideoSource *owner = nullptr;
+    template <typename F> void tell(F f)
+    {
+        QMutexLocker locker(&ownerLock);
+        if (owner)
+            f(owner);
+    }
+
+    // The thread's own.
+    std::unique_ptr<HwEncoder> hw;
+    QByteArray i420;
+    quint64 frameIndex = 0;
+    int statFrames = 0, statSkipped = 0;
+    qint64 statConvertUs = 0, statEncodeUs = 0;
+
+    ~Run()
+    {
+        if (svc) {
+            svc->Uninitialize();
+            WelsDestroySVCEncoder(svc);
+        }
+    }
+
+    void convert(const QImage &img, bool bottomUp)
+    {
+        const int w = size.width(), h = size.height();
+        quint8 *yP = reinterpret_cast<quint8 *>(i420.data());
+        quint8 *uP = yP + w * h;
+        quint8 *vP = uP + (w / 2) * (h / 2);
+        const int cs = w / 2;
+        const int stride = img.bytesPerLine();
+        if (bottomUp)
+            rgbxToI420(img.constBits() + (h - 1) * stride, -stride, w, h, yP, w, uP, cs, vP, cs);
+        else
+            rgbxToI420(img.constBits(), stride, w, h, yP, w, uP, cs, vP, cs);
+    }
+
+    void deliver(const QByteArray &au, quint64 ptsUs, bool key)
+    {
+        const int gen = generation;
+        tell([&](VideoSource *o) {
+            QMetaObject::invokeMethod(o, "deliverSample", Qt::QueuedConnection,
+                                      Q_ARG(QByteArray, au), Q_ARG(quint64, ptsUs), Q_ARG(bool, key),
+                                      Q_ARG(int, gen));
+        });
+    }
+
+    void fail(const QString &what)
+    {
+        const int gen = generation;
+        tell([&](VideoSource *o) {
+            QMetaObject::invokeMethod(o, "hardwareError", Qt::QueuedConnection,
+                                      Q_ARG(QString, what), Q_ARG(int, gen));
+        });
+    }
+
+    void startHardware();
+    void encodeSoftware();
+    void encodeHardware();
+    void loop();
+};
+
 // Initialise the bundled openh264 encoder for Constrained Baseline, real-time.
-bool VideoSource::startOpenH264(int bitrateKbps, QString *error)
+// Returns it (an ISVCEncoder), or null with *error set.
+void *VideoSource::createOpenH264(int bitrateKbps, QString *error)
 {
     ISVCEncoder *svc = nullptr;
     if (WelsCreateSVCEncoder(&svc) != 0 || !svc) {
         *error = QStringLiteral("WelsCreateSVCEncoder failed");
-        return false;
+        return nullptr;
     }
 
     const int w = m_size.width(), h = m_size.height();
@@ -105,16 +328,21 @@ bool VideoSource::startOpenH264(int bitrateKbps, QString *error)
     p.fMaxFrameRate = float(m_fps);
     p.iTemporalLayerNum = 1;
     p.iSpatialLayerNum = 1;
-    p.uiIntraPeriod = guint(m_fps * 2); // IDR every ~2s (plus on-demand)
+    p.uiIntraPeriod = guint(m_fps * 2); // IDR every 60 frames (plus on-demand)
     p.iComplexityMode = LOW_COMPLEXITY;
     p.iEntropyCodingModeFlag = 0;       // CAVLC: required for Baseline
-    p.bEnableFrameSkip = false;         // keep a steady cadence for the HU
+    p.bEnableFrameSkip = false;         // every frame handed over is encoded
     p.bEnableDenoise = false;
     p.bPrefixNalAddingCtrl = false;
     p.eSpsPpsIdStrategy = CONSTANT_ID;
     p.bEnableFrameCroppingFlag = true;
     p.iMultipleThreadIdc = 1;           // single thread + single slice: 1 NAL/frame
     p.bEnableSceneChangeDetect = true;
+    // Off: it marks macroblocks that barely changed as background and skips
+    // them whatever is left in them. With frames only drawn when the screen
+    // changes, the faint rest of a pane that faded out then stayed on the
+    // car's screen until the next IDR; without it the frame after is clean.
+    p.bEnableBackgroundDetection = false;
 
     SSpatialLayerConfig &l = p.sSpatialLayers[0];
     l.iVideoWidth = w;
@@ -129,57 +357,30 @@ bool VideoSource::startOpenH264(int bitrateKbps, QString *error)
     if (svc->InitializeExt(&p) != 0) {
         WelsDestroySVCEncoder(svc);
         *error = QStringLiteral("openh264 InitializeExt rejected %1x%2").arg(w).arg(h);
-        return false;
+        return nullptr;
     }
     // Emit I420 input (the default, but be explicit).
     int fmt = videoFormatI420;
     svc->SetOption(ENCODER_OPTION_DATAFORMAT, &fmt);
 
-    m_svc = svc;
-    m_openh264 = true;
-    m_i420.resize(w * h * 3 / 2);
     emit pipelineInfo(QStringLiteral("encoder openh264 (constrained-baseline) @ %1 kbps").arg(bitrateKbps));
     qCInfo(lcVideo) << "openh264" << m_size << m_fps << "fps" << bitrateKbps << "kbps";
-    return true;
+    return svc;
 }
 
-// Convert one RGBA frame to I420 (BT.601 limited range) and encode it; the
-// resulting Annex-B access unit is routed through handleSample() exactly like
-// the GStreamer path, so SPS/PPS splitting and signalling are shared.
-void VideoSource::encodeOpenH264(const QImage &img)
+// Encode i420 with openh264; the Annex-B access unit goes to the owner's
+// deliverSample() (its own thread), like the GStreamer path's, so SPS/PPS
+// splitting and signalling are shared.
+void VideoSource::Run::encodeSoftware()
 {
-    auto *svc = static_cast<ISVCEncoder *>(m_svc);
-    const int w = img.width(), h = img.height();
-    if (w != m_size.width() || h != m_size.height())
-        return;
-
-    quint8 *yP = reinterpret_cast<quint8 *>(m_i420.data());
+    const int w = size.width(), h = size.height();
+    quint8 *yP = reinterpret_cast<quint8 *>(i420.data());
     quint8 *uP = yP + w * h;
     quint8 *vP = uP + (w / 2) * (h / 2);
     const int cs = w / 2; // chroma stride
 
-    for (int y = 0; y < h; ++y) {
-        const quint8 *row = reinterpret_cast<const quint8 *>(img.constScanLine(y));
-        quint8 *yd = yP + y * w;
-        for (int x = 0; x < w; ++x) {
-            const int r = row[x * 4 + 0], g = row[x * 4 + 1], b = row[x * 4 + 2];
-            yd[x] = quint8(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
-        }
-    }
-    for (int y = 0; y < h / 2; ++y) {
-        quint8 *ud = uP + y * cs;
-        quint8 *vd = vP + y * cs;
-        const quint8 *r0 = reinterpret_cast<const quint8 *>(img.constScanLine(2 * y));
-        const quint8 *r1 = reinterpret_cast<const quint8 *>(img.constScanLine(qMin(2 * y + 1, h - 1)));
-        for (int x = 0; x < w / 2; ++x) {
-            const int i0 = 2 * x * 4, i1 = qMin(2 * x + 1, w - 1) * 4;
-            const int r = (r0[i0] + r0[i1] + r1[i0] + r1[i1]) >> 2;
-            const int g = (r0[i0 + 1] + r0[i1 + 1] + r1[i0 + 1] + r1[i1 + 1]) >> 2;
-            const int b = (r0[i0 + 2] + r0[i1 + 2] + r1[i0 + 2] + r1[i1 + 2]) >> 2;
-            ud[x] = quint8(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
-            vd[x] = quint8(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
-        }
-    }
+    if (wantKey.exchange(false))
+        svc->ForceIntraFrame(true);
 
     SSourcePicture pic;
     memset(&pic, 0, sizeof(pic));
@@ -192,32 +393,277 @@ void VideoSource::encodeOpenH264(const QImage &img)
     pic.pData[0] = yP;
     pic.pData[1] = uP;
     pic.pData[2] = vP;
-    pic.uiTimeStamp = qint64(m_frameIndex) * 1000 / m_fps; // ms
+    pic.uiTimeStamp = qint64(frameIndex) * 1000 / fps; // ms
 
     SFrameBSInfo info;
     memset(&info, 0, sizeof(info));
     const int ret = svc->EncodeFrame(&pic, &info);
     if (ret != cmResultSuccess) {
-        emit pipelineError(QStringLiteral("openh264 EncodeFrame failed (%1)").arg(ret));
+        tell([&](VideoSource *o) {
+            emit o->pipelineError(QStringLiteral("openh264 EncodeFrame failed (%1)").arg(ret));
+        });
         return;
     }
     if (info.eFrameType == videoFrameTypeSkip || info.eFrameType == videoFrameTypeInvalid)
         return;
 
     // Concatenate every NAL of every layer: the buffers are already Annex-B.
-    m_au.clear();
+    QByteArray au;
+    au.reserve(info.iFrameSizeInBytes);
     for (int li = 0; li < info.iLayerNum; ++li) {
         const SLayerBSInfo &layer = info.sLayerInfo[li];
         int bytes = 0;
         for (int n = 0; n < layer.iNalCount; ++n)
             bytes += layer.pNalLengthInByte[n];
-        m_au.append(reinterpret_cast<const char *>(layer.pBsBuf), bytes);
+        au.append(reinterpret_cast<const char *>(layer.pBsBuf), bytes);
     }
 
     const bool key = info.eFrameType == videoFrameTypeIDR || info.eFrameType == videoFrameTypeI;
-    const quint64 ptsUs = gst_util_uint64_scale(m_frameIndex, G_USEC_PER_SEC, guint64(m_fps));
-    ++m_frameIndex;
-    handleSample(m_au, ptsUs, key);
+    const quint64 ptsUs = gst_util_uint64_scale(frameIndex, G_USEC_PER_SEC, guint64(fps));
+    ++frameIndex;
+    deliver(au, ptsUs, key);
+}
+
+// Hand i420 to the hardware encoder. What it makes of it comes back on a
+// thread of the codec's (the callbacks set up in loop()).
+void VideoSource::Run::encodeHardware()
+{
+    if (!hw)
+        return; // it never started: frames fall through until the owner ends this run
+    const int w = size.width(), h = size.height();
+    const quint8 *yP = reinterpret_cast<const quint8 *>(i420.constData());
+    const quint8 *uP = yP + w * h;
+    const quint8 *vP = uP + (w / 2) * (h / 2);
+    const quint64 ptsUs = gst_util_uint64_scale(frameIndex, G_USEC_PER_SEC, guint64(fps));
+    ++frameIndex;
+    // Never asked for a key frame: the codec would not hear of it (see
+    // VideoSource::renewHardware()).
+    if (!hw->encode(yP, uP, vP, ptsUs, false))
+        fail(QStringLiteral("it would not take a frame"));
+}
+
+// Started on the encoder thread, not by the VideoSource: if the codec hangs
+// while it is set up (or while the one before is closed), it is this thread
+// that hangs.
+void VideoSource::Run::startHardware()
+{
+    hw.reset(); // the one before is gone, with what it had not given yet
+    hw.reset(new HwEncoder);
+    QString error;
+    const bool ok = hw->start(size, fps, bitrateKbps,
+                              [this](const QByteArray &au, quint64 ptsUs, bool key) { deliver(au, ptsUs, key); },
+                              [this](const QString &what) { fail(what); }, &error);
+    if (!ok) {
+        hw.reset();
+        fail(error);
+    }
+}
+
+// The encoder thread: takes the waiting frame, encodes it, says so.
+void VideoSource::Run::loop()
+{
+    i420.resize(size.width() * size.height() * 3 / 2);
+    if (hardware)
+        startHardware();
+
+    QElapsedTimer sinceLog;
+    sinceLog.start();
+    for (;;) {
+        QImage frame;
+        bool bottomUp = false;
+        {
+            QMutexLocker locker(&lock);
+            while (!quit && pending.isNull())
+                wake.wait(&lock);
+            if (quit)
+                break;
+            frame = pending;
+            pending = QImage();
+            bottomUp = pendingBottomUp;
+            statSkipped += replaced;
+            replaced = 0;
+        }
+        QElapsedTimer took;
+        took.start();
+        convert(frame, bottomUp);
+        const qint64 convertNs = took.nsecsElapsed();
+        // The pixels are let go of and "ready for the next" said before the
+        // encoding, not after it: the car screen draws its next frame (into
+        // the same buffer, which it would have to copy while this still held
+        // on to it) while this one is encoded, and that one waits here.
+        frame = QImage();
+        {
+            QMutexLocker locker(&lock);
+            if (pending.isNull())
+                busy.store(false);
+        }
+        tell([](VideoSource *o) { emit o->frameDone(); });
+        if (hardware && hw && renew.exchange(false))
+            startHardware(); // this frame is its first, and so a key frame
+        if (hardware)
+            encodeHardware();
+        else
+            encodeSoftware();
+        ++statFrames;
+        statConvertUs += convertNs / 1000;
+        statEncodeUs += (took.nsecsElapsed() - convertNs) / 1000;
+
+        if (sinceLog.elapsed() >= 10000) {
+            const QString line = QStringLiteral("%1 frames in %2 s, a frame: convert %3 ms, %4 %5 ms%6")
+                    .arg(statFrames)
+                    .arg(sinceLog.elapsed() / 1000.0, 0, 'f', 0)
+                    .arg(statConvertUs / 1000.0 / statFrames, 0, 'f', 1)
+                    .arg(hardware ? QStringLiteral("hand to the hardware encoder") : QStringLiteral("encode"))
+                    .arg(statEncodeUs / 1000.0 / statFrames, 0, 'f', 1)
+                    .arg(statSkipped ? QStringLiteral(", %1 not encoded (a newer one came)").arg(statSkipped)
+                                     : QString());
+            tell([&](VideoSource *o) { emit o->pipelineInfo(line); });
+            statFrames = statSkipped = 0;
+            statConvertUs = statEncodeUs = 0;
+            sinceLog.restart();
+        }
+    }
+    // On this thread: a codec that hangs while it closes hangs only this.
+    hw.reset();
+}
+
+void VideoSource::startRun(bool hardware, void *svc)
+{
+    m_run = std::make_shared<Run>();
+    m_run->hardware = hardware;
+    m_run->size = m_size;
+    m_run->fps = m_fps;
+    m_run->bitrateKbps = m_bitrateKbps;
+    m_run->generation = m_generation;
+    m_run->svc = static_cast<ISVCEncoder *>(svc);
+    m_run->owner = this;
+    const std::shared_ptr<Run> run = m_run;
+    m_thread = new FnThread([run] { run->loop(); });
+    m_thread->setObjectName(QStringLiteral("carfish-encode"));
+    m_thread->start();
+}
+
+// Ends the run. A software run is waited for. A hardware run gets `waitMs`:
+// a thread still inside the codec by then is left behind with its run, and
+// false returned.
+bool VideoSource::endRun(int waitMs)
+{
+    if (!m_run)
+        return true;
+    {
+        QMutexLocker locker(&m_run->lock);
+        m_run->quit = true;
+        m_run->pending = QImage();
+        m_run->wake.wakeAll();
+    }
+    {
+        // From here on the thread has nothing to tell us.
+        QMutexLocker locker(&m_run->ownerLock);
+        m_run->owner = nullptr;
+    }
+    const bool done = waitMs < 0 ? m_thread->wait() : m_thread->wait(ulong(waitMs));
+    if (done)
+        delete m_thread;
+    else
+        connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
+    m_thread = nullptr;
+    m_run.reset();
+    return done;
+}
+
+bool VideoSource::busy() const
+{
+    return m_run && m_run->busy.load();
+}
+
+void VideoSource::hardwareError(const QString &what, int generation)
+{
+    if (generation == m_generation && m_hwActive)
+        fallBackToSoftware(what);
+}
+
+// The hardware encoder is no use (now, on this phone, at this size): the
+// software encoder goes on from here, with a codec config and a key frame
+// of its own. In the usual case nothing had reached the car yet.
+void VideoSource::fallBackToSoftware(const QString &why)
+{
+    if (!m_hwActive)
+        return;
+    m_hwWatch->stop();
+    m_hwRenew->stop();
+    m_hwKeyWanted = false;
+    const bool ended = endRun(kHardwareStopMs);
+    m_hwActive = false;
+    m_threaded = false;
+    ++m_generation; // what the hardware encoder still has on its way is dropped
+    m_configSent = false;
+    emit pipelineInfo(QStringLiteral("hardware encoder given up (%1)%2: the software encoder takes over")
+                          .arg(why, ended ? QString() : QStringLiteral(", and it does not answer any more")));
+    emit hardwareFailed(why);
+    QString error;
+    void *svc = createOpenH264(m_bitrateKbps, &error);
+    if (!svc) {
+        emit pipelineError(error);
+        return;
+    }
+    m_threaded = true;
+    startRun(false, svc);
+    emit frameDone();
+}
+
+// A key frame from the hardware encoder. It cannot be asked for one:
+// gecko-camera's encode() takes the wish, and droidmedia leaves it on the
+// input buffer, where the codec never looks (nothing sends it
+// "request-sync"). By itself the codec makes a key frame every 2 s of its
+// frame rate, 60 frames, and a still screen is drawn once a second: a car
+// that gave us its screen after the first key frame had gone by stayed black
+// for up to a minute. What a codec does start with is a key frame, so a new
+// one is started in place of the old (about as long as a few frames take).
+void VideoSource::renewHardware()
+{
+    if (!m_hwActive || !m_hwProven)
+        return; // its first picture is still to come, and that is a key frame
+    m_hwKeyWanted = true;
+    if (m_hwRenew->isActive())
+        return;
+    if (m_sinceRenew.isValid() && m_sinceRenew.elapsed() < kHardwareRenewGapMs) {
+        m_hwRenew->start(kHardwareRenewGapMs - int(m_sinceRenew.elapsed()));
+        return;
+    }
+    m_hwKeyWanted = false;
+    m_sinceRenew.start();
+    // As with every start: it has to show a picture in time, and is on
+    // record until it has.
+    m_hwProven = false;
+    m_hwWatch->start();
+    emit pipelineInfo(QStringLiteral("hardware encoder: started anew for a key frame"));
+    emit hardwareStarting();
+    m_run->renew.store(true);
+}
+
+void VideoSource::deliverSample(const QByteArray &au, quint64 ptsUs, bool keyFrame, int generation)
+{
+    if (generation != m_generation)
+        return;
+    if (keyFrame)
+        m_hwKeyWanted = false; // the one that was waited for, whoever made it
+    if (m_hwActive && !m_hwProven) {
+        if (!keyFrame)
+            return; // the stream starts at its first key frame
+        // Cars have to show Constrained Baseline and nothing else. An
+        // encoder that picks another profile by itself is not for them.
+        const int profile = HwEncoder::profileOf(au);
+        if (profile != 66) {
+            fallBackToSoftware(profile < 0 ? QStringLiteral("its key frame has no SPS")
+                                           : QStringLiteral("it makes H.264 profile %1, not Baseline").arg(profile));
+            return;
+        }
+        m_hwProven = true;
+        m_hwWatch->stop();
+        emit pipelineInfo(QStringLiteral("hardware encoder: first picture out, Baseline"));
+        emit hardwareWorks();
+    }
+    handleSample(au, ptsUs, keyFrame);
 }
 
 bool VideoSource::start(const QSize &size, int fps, int bitrateKbps, QString *error)
@@ -227,14 +673,38 @@ bool VideoSource::start(const QSize &size, int fps, int bitrateKbps, QString *er
     m_fps = fps;
     m_frameIndex = 0;
     m_configSent = false;
+    m_bitrateKbps = bitrateKbps;
+
+    // The phone's hardware encoder, when the user asked for it. It is set
+    // up by the encoder thread; whether it works shows in what comes out.
+    if (m_wantHw) {
+        QString hwErr;
+        if (HwEncoder::available(&hwErr)) {
+            m_hwActive = true;
+            m_hwProven = false;
+            m_hwKeyWanted = false;
+            m_sinceRenew.invalidate();
+            m_threaded = true;
+            m_hwWatch->start();
+            emit pipelineInfo(QStringLiteral("encoder: the phone's hardware H.264 @ %1 kbps").arg(bitrateKbps));
+            emit hardwareStarting();
+            startRun(true, nullptr);
+            return true;
+        }
+        emit pipelineInfo(QStringLiteral("hardware encoder not used: %1").arg(hwErr));
+        emit hardwareFailed(hwErr);
+    }
 
     // Preferred: the bundled openh264 software encoder. Self-contained (no
     // GStreamer H.264 element needed on the device) and always Constrained
     // Baseline, which is what head units require. Fall back to GStreamer
     // encoders only if it somehow fails to initialise.
     QString ohErr;
-    if (startOpenH264(bitrateKbps, &ohErr))
+    if (void *svc = createOpenH264(bitrateKbps, &ohErr)) {
+        m_threaded = true;
+        startRun(false, svc);
         return true;
+    }
     emit pipelineInfo(QStringLiteral("openh264 unavailable (%1); trying GStreamer encoders").arg(ohErr));
 
     const char *encoder = nullptr;
@@ -410,13 +880,16 @@ bool VideoSource::acquireDroidPool(QString *error)
 
 void VideoSource::stop()
 {
-    if (m_svc) {
-        auto *svc = static_cast<ISVCEncoder *>(m_svc);
-        svc->Uninitialize();
-        WelsDestroySVCEncoder(svc);
-        m_svc = nullptr;
-    }
-    m_openh264 = false;
+    // Samples the encoder thread has already posted belong to the run that
+    // ends here.
+    m_hwWatch->stop();
+    m_hwRenew->stop();
+    m_hwKeyWanted = false;
+    if (!endRun(m_hwActive ? kHardwareStopMs : -1))
+        emit pipelineInfo(QStringLiteral("the hardware encoder does not answer: left as it is"));
+    ++m_generation;
+    m_hwActive = false;
+    m_threaded = false;
 
     if (!m_pipeline)
         return;
@@ -439,9 +912,11 @@ void VideoSource::stop()
 
 void VideoSource::requestKeyFrame()
 {
-    if (m_openh264) {
-        if (m_svc)
-            static_cast<ISVCEncoder *>(m_svc)->ForceIntraFrame(true);
+    if (m_threaded) {
+        if (m_hwActive)
+            renewHardware();
+        else
+            m_run->wantKey.store(true); // the encoder is the thread's: it asks before its next frame
         return;
     }
     if (!m_encoder)
@@ -452,19 +927,30 @@ void VideoSource::requestKeyFrame()
     gst_object_unref(pad);
 }
 
-void VideoSource::pushFrame(const QImage &rgba)
+void VideoSource::pushFrame(const QImage &rgba, bool bottomUp)
 {
-    if (!m_openh264 && !m_appsrc)
+    if (!m_threaded && !m_appsrc)
         return;
-    const QImage img = rgba.format() == QImage::Format_RGBA8888 ? rgba
-                                                                : rgba.convertToFormat(QImage::Format_RGBA8888);
-    if (img.size() != m_size)
+    if (rgba.size() != m_size)
         return;
 
-    if (m_openh264) {
-        encodeOpenH264(img);
+    if (m_threaded) {
+        const bool bytesOk = rgba.format() == QImage::Format_RGBA8888 || rgba.format() == QImage::Format_RGBX8888;
+        QMutexLocker locker(&m_run->lock);
+        if (!m_run->pending.isNull())
+            ++m_run->replaced; // the thread never got to the one before
+        m_run->pending = bytesOk ? rgba : rgba.convertToFormat(QImage::Format_RGBA8888);
+        m_run->pendingBottomUp = bottomUp;
+        m_run->busy.store(true);
+        m_run->wake.wakeOne();
         return;
     }
+
+    // The GStreamer encoders (only when openh264 would not start) take the
+    // frame here, top row first.
+    QImage img = bottomUp ? rgba.mirrored(false, true) : rgba;
+    if (img.format() != QImage::Format_RGBA8888 && img.format() != QImage::Format_RGBX8888)
+        img = img.convertToFormat(QImage::Format_RGBA8888);
 
     if (m_droid) {
         fillDroidBuffer(img);

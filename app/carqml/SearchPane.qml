@@ -253,15 +253,15 @@ CarPane {
                         pane.car.goToPlace(modelData._place, modelData._kind === "recent")
                         return
                     }
-                    // A charger picked during a trip becomes a stop: the
-                    // original destination is offered again after it.
-                    if (pane.map) {
-                        if (pane.car.chargerMode && pane.car.navigating) pane.map.navigateVia(c, label)
-                        else pane.map.navigateTo(c, label)
+                    // A charger picked during a trip becomes a stop, driven
+                    // at once: the original destination is offered again
+                    // after it. Everything else shows its routes first.
+                    if (pane.car.chargerMode && pane.car.navigating) {
+                        if (pane.map) pane.map.navigateVia(c, label)
+                        pane.car.searching = false; pane.car.searchText = ""
+                    } else {
+                        pane.car.previewPlace(c, label, !pane.car.chargerMode)
                     }
-                    if (pane.car.havePlaces && !pane.car.chargerMode)
-                        carScreen.addRecentPlace(label, c.latitude, c.longitude)
-                    pane.car.searching = false; pane.car.searchText = ""
                 })
             }
         }

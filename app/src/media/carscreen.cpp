@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QLoggingCategory>
+#include <QMetaMethod>
 #include <QMouseEvent>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
@@ -27,7 +28,7 @@ CarScreen::CarScreen(QQmlEngine *engine, QObject *parent)
     , m_engine(engine)
     , m_navBridge(new NavBridge(this))
 {
-    connect(&m_frameTimer, &QTimer::timeout, this, &CarScreen::render);
+    connect(&m_frameTimer, &QTimer::timeout, this, &CarScreen::tick);
 }
 
 CarScreen::~CarScreen()
@@ -43,9 +44,20 @@ QString CarScreen::appVersion() const
 bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *error,
                       const QRect &contentRect, const QMargins &contentInsets, int density)
 {
+    density = density > 0 ? qBound(60, density, 640) : 0;
+    // Shown again after the car had its own screen up: the scene is still
+    // there (suspend()), with its route and whatever else was going on.
+    if (m_suspended && m_root && m_window && qml == m_qml && size == m_size && density == m_density) {
+        m_suspended = false;
+        setLayout(contentRect, contentInsets);
+        m_dirty = true;
+        m_heldBack = false;
+        m_frameTimer.start(1000 / qMax(1, fps));
+        qCInfo(lcScreen) << "rendering again, same scene, at" << size << fps << "fps";
+        return true;
+    }
     stop();
     // Before the scene is created: it reads this when it lays itself out.
-    density = density > 0 ? qBound(60, density, 640) : 0;
     if (m_density != density) {
         m_density = density;
         emit densityChanged();
@@ -69,6 +81,9 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
     m_surface->create();
 
     m_renderControl = new QQuickRenderControl;
+    // Both mean "draw a frame": an item changed, or one asked to be redrawn.
+    connect(m_renderControl, &QQuickRenderControl::sceneChanged, this, &CarScreen::sceneChanged);
+    connect(m_renderControl, &QQuickRenderControl::renderRequested, this, &CarScreen::sceneChanged);
     m_window = new QQuickWindow(m_renderControl);
     m_window->setGeometry(0, 0, size.width(), size.height());
     m_window->setColor(Qt::black);
@@ -101,8 +116,12 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
         return false;
     }
     m_root->setParentItem(m_window->contentItem());
+    m_qml = qml;
+    m_size = size;
     setLayout(contentRect, contentInsets);
 
+    m_dirty = true;
+    m_heldBack = false;
     m_frameTimer.start(1000 / qMax(1, fps));
     qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps" << m_density << "dpi";
     return true;
@@ -194,9 +213,24 @@ void CarScreen::updateOverlay()
     m_overlay->setProperty("visibleRect", QRectF(m_visible.isValid() ? m_visible : frame));
 }
 
+void CarScreen::suspend()
+{
+    if (!m_root || !m_window || m_suspended)
+        return;
+    m_frameTimer.stop();
+    // A finger that was down when the car took the screen never comes up.
+    if (QQuickItem *grabber = m_window->mouseGrabberItem())
+        grabber->ungrabMouse();
+    m_suspended = true;
+    qCInfo(lcScreen) << "not drawn for now, the scene is kept";
+}
+
 void CarScreen::stop()
 {
     m_frameTimer.stop();
+    m_suspended = false;
+    m_heldBack = false;
+    m_frame = QImage();
     if (m_context && m_surface)
         m_context->makeCurrent(m_surface);
     delete m_overlay;
@@ -292,6 +326,21 @@ void CarScreen::setSpeedTolerance(int kmh)
     emit speedToleranceChanged();
 }
 
+// Kept to the words the map knows, in a fixed order.
+void CarScreen::setRouteAvoid(const QString &words)
+{
+    const QStringList given = words.split(QLatin1Char(','), QString::SkipEmptyParts);
+    QStringList kept;
+    for (const char *w : { "toll", "motorway", "ferry" })
+        if (given.contains(QLatin1String(w)))
+            kept << QLatin1String(w);
+    const QString v = kept.join(QLatin1Char(','));
+    if (m_routeAvoid == v)
+        return;
+    m_routeAvoid = v;
+    emit routeAvoidChanged();
+}
+
 void CarScreen::setTrafficKey(const QString &key)
 {
     if (m_trafficKey == key)
@@ -372,6 +421,20 @@ void CarScreen::addRecentPlace(const QString &label, double lat, double lon)
     emit placesChanged();
 }
 
+void CarScreen::sendDestination(const QString &label, double lat, double lon)
+{
+    m_sentDestination = placeEntry(label, lat, lon);
+    emit sentDestinationChanged();
+}
+
+void CarScreen::takeSentDestination()
+{
+    if (m_sentDestination.isEmpty())
+        return;
+    m_sentDestination.clear();
+    emit sentDestinationChanged();
+}
+
 void CarScreen::removeRecentPlace(int index)
 {
     if (index < 0 || index >= m_recentPlaces.size())
@@ -422,17 +485,83 @@ void CarScreen::setCarProperty(const QString &name, const QVariant &value)
         m_root->setProperty(name.toUtf8().constData(), value);
 }
 
+// After the last change the picture is drawn this many times more. A still
+// frame costs an encoder next to nothing, and it spends those frames on
+// sharpening what the change left coarse.
+static constexpr int kSettleFrames = 5;
+// With nothing changing, a frame this often all the same (ms): a head unit
+// that lost one gets the picture back, and the encoder goes on refining it.
+static constexpr int kIdleFrameMs = 1000;
+
+void CarScreen::sceneChanged()
+{
+    m_dirty = true;
+}
+
+void CarScreen::requestFrame()
+{
+    m_dirty = true;
+}
+
+void CarScreen::tick()
+{
+    // A preview draws every frame: its tools count them.
+    if (!m_dirty && m_settle <= 0 && !m_previewTools
+            && m_sinceFrame.isValid() && m_sinceFrame.elapsed() < kIdleFrameMs)
+        return;
+    if (m_consumerBusy && m_consumerBusy()) {
+        m_heldBack = true; // drawn from consumerReady(), with what has changed by then
+        return;
+    }
+    render();
+}
+
+void CarScreen::consumerReady()
+{
+    if (!m_heldBack || !m_frameTimer.isActive())
+        return;
+    if (m_consumerBusy && m_consumerBusy())
+        return;
+    render();
+}
+
 void CarScreen::render()
 {
-    if (!m_context->makeCurrent(m_surface))
+    if (!m_context || !m_context->makeCurrent(m_surface))
         return;
+    m_heldBack = false;
+    if (m_dirty)
+        m_settle = kSettleFrames;
+    else if (m_settle > 0)
+        --m_settle;
+    // Cleared before the scene is polished: what changes while it is being
+    // drawn asks for the next frame.
+    m_dirty = false;
+    m_sinceFrame.start();
+
     m_renderControl->polishItems();
     m_renderControl->sync();
     m_renderControl->render();
-    m_context->functions()->glFlush();
-    // toImage() returns ARGB32 premultiplied on GLES; the encoder wants RGBA.
-    const QImage frame = m_fbo->toImage().convertToFormat(QImage::Format_RGBA8888);
-    if (!m_snapshotName.isEmpty() && --m_snapshotWait <= 0) {
+
+    // Read the pixels as the GPU has them (RGBA bytes, bottom row first),
+    // into the same buffer every frame. QOpenGLFramebufferObject::toImage()
+    // would turn the picture over and un-premultiply it: two more passes
+    // over every pixel, and the frame is opaque anyway.
+    if (m_frame.size() != m_size || m_frame.format() != QImage::Format_RGBX8888)
+        m_frame = QImage(m_size, QImage::Format_RGBX8888);
+    QOpenGLFunctions *gl = m_context->functions();
+    m_fbo->bind();
+    gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    gl->glReadPixels(0, 0, m_size.width(), m_size.height(), GL_RGBA, GL_UNSIGNED_BYTE, m_frame.bits());
+
+    emit rawFrameReady(m_frame);
+
+    static const QMetaMethod frameReadySignal = QMetaMethod::fromSignal(&CarScreen::frameReady);
+    const bool still = !m_snapshotName.isEmpty();
+    if (!still && !isSignalConnected(frameReadySignal))
+        return;
+    const QImage frame = m_frame.mirrored(false, true);
+    if (still && --m_snapshotWait <= 0) {
         const QString dir = QDir::homePath() + QStringLiteral("/carfish-shots");
         QDir().mkpath(dir);
         const QString path = dir + QLatin1Char('/') + m_snapshotName + QStringLiteral(".png");
@@ -469,6 +598,29 @@ void CarScreen::tap(qreal x, qreal y)
     const QPointF pos(x, y);
     touch(Press, pos);
     QTimer::singleShot(120, this, [this, pos] { touch(Release, pos); });
+}
+
+void CarScreen::hold(qreal x, qreal y, int ms)
+{
+    if (!m_previewTools)
+        return;
+    const QPointF pos(x, y);
+    touch(Press, pos);
+    QTimer::singleShot(ms, this, [this, pos] { touch(Release, pos); });
+}
+
+void CarScreen::swipe(qreal x0, qreal y0, qreal x1, qreal y1, int ms)
+{
+    if (!m_previewTools)
+        return;
+    const QPointF from(x0, y0), to(x1, y1);
+    const int steps = qMax(4, ms / 30);
+    touch(Press, from);
+    for (int i = 1; i <= steps; ++i) {
+        const QPointF at = from + (to - from) * (qreal(i) / steps);
+        QTimer::singleShot(ms * i / steps, this, [this, at] { touch(Move, at); });
+    }
+    QTimer::singleShot(ms + 40, this, [this, to] { touch(Release, to); });
 }
 
 void CarScreen::touch(TouchAction action, const QPointF &pos)

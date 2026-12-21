@@ -1,7 +1,9 @@
 Name:       carfish
 Summary:    Android Auto projection for Sailfish OS
-Version:    0.7.0
-Release:    1
+Version:    1.0.0
+# A release candidate: sorts before the final 1.0.0-1 (rpm puts a release that
+# starts with a letter below one that starts with a number).
+Release:    rc1
 # carfish-doom (thirdparty/doom, id Software's DOOM source release) is GPLv2.
 License:    GPLv3 and GPLv2
 URL:        https://example.org/carfish
@@ -91,6 +93,11 @@ install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/org.carfish.Helper.ser
 install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-helper.service \
    %{buildroot}%{_unitdir}/carfish-helper.service
 
+# Session-bus activation: a geo: link opened while the app isn't running
+# starts it (see carfish-open-url.desktop).
+install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/org.carfish.App.service \
+   %{buildroot}%{_datadir}/dbus-1/services/org.carfish.App.service
+
 # User unit: carfish-autostartd, which starts Android Auto when a car connects
 # over Bluetooth or USB (enabled by the app).
 install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-autostart.service \
@@ -109,6 +116,8 @@ dbus-send --system --type=method_call --dest=org.freedesktop.DBus \
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl enable carfish-helper.service >/dev/null 2>&1 || :
 systemctl restart carfish-helper.service >/dev/null 2>&1 || :
+# The geo: link handler.
+update-desktop-database >/dev/null 2>&1 || :
 
 %preun
 if [ "$1" = 0 ]; then
@@ -119,6 +128,7 @@ fi
 if [ "$1" = 0 ]; then
     udevadm control --reload-rules >/dev/null 2>&1 || :
     systemctl daemon-reload >/dev/null 2>&1 || :
+    update-desktop-database >/dev/null 2>&1 || :
     dbus-send --system --type=method_call --dest=org.freedesktop.DBus \
         / org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || :
 fi
@@ -131,6 +141,8 @@ fi
 %{_bindir}/%{name}-doom
 %{_datadir}/%{name}
 %{_datadir}/applications/%{name}.desktop
+%{_datadir}/applications/%{name}-open-url.desktop
+%{_datadir}/dbus-1/services/org.carfish.App.service
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 %{_datadir}/dbus-1/system.d/carfish-helper.conf
 %{_datadir}/dbus-1/system-services/org.carfish.Helper.service

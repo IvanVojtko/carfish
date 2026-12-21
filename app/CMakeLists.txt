@@ -69,8 +69,8 @@ else()
 endif()
 
 # Bundled openh264 (Constrained Baseline H.264 encoder). We ship it inside the
-# package so the app needs no system H.264 encoder on the device (the MediaTek
-# Codec2 HW encoder can't be driven through gst-droid's legacy metadata path).
+# package so the app needs no system H.264 encoder on the device (a phone's
+# hardware encoder is used where it works: src/media/hwencoder.cpp).
 #   - Host (DESKTOP_BUILD): link the system openh264 shared library.
 #   - Device target: cross/native-build the vendored source into a static lib
 #     during %build and link it statically, so nothing extra ships or is Require'd.
@@ -122,6 +122,8 @@ add_executable(carfish
     src/games/doomgame.cpp
     src/games/doomview.cpp
     src/media/videosource.cpp
+    src/media/hwencoder.cpp
+    src/media/hwencodertest.cpp
     src/media/carvideostream.cpp
     src/media/carscreenstream.cpp
     src/media/audiosource.cpp
@@ -156,6 +158,9 @@ target_include_directories(carfish PRIVATE
     ${CMAKE_BINARY_DIR}/generated
     ${CMAKE_SOURCE_DIR}/src
     ${OPENH264_INCLUDE}
+    # gecko-camera's interface only (the hardware encoder): the library is
+    # loaded at run time, see src/media/hwencoder.cpp.
+    ${CMAKE_SOURCE_DIR}/thirdparty/gecko-camera
     ${SAILFISH_INCLUDE_DIRS}
 )
 if(NOT DESKTOP_BUILD)
@@ -169,6 +174,7 @@ target_link_libraries(carfish
     PkgConfig::DEPS
     ${PHONE_LINK}
     ${OPENH264_LINK}
+    ${CMAKE_DL_LIBS}
     ${SAILFISH_LDFLAGS}
 )
 
@@ -229,7 +235,7 @@ install(TARGETS carfish RUNTIME DESTINATION bin)
 install(DIRECTORY qml DESTINATION share/carfish)
 install(DIRECTORY carqml DESTINATION share/carfish)
 install(DIRECTORY config DESTINATION share/carfish USE_SOURCE_PERMISSIONS)
-install(FILES carfish.desktop DESTINATION share/applications)
+install(FILES carfish.desktop carfish-open-url.desktop DESTINATION share/applications)
 foreach(size 86x86 108x108 128x128 172x172)
     install(FILES icons/${size}/carfish.png DESTINATION share/icons/hicolor/${size}/apps)
 endforeach()
@@ -237,6 +243,7 @@ endforeach()
 add_custom_target(distfiles
     SOURCES
         carfish.desktop
+        carfish-open-url.desktop
         rpm/carfish.spec
 )
 

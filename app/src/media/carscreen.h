@@ -2,6 +2,7 @@
 
 #include <QImage>
 #include <QMargins>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointF>
 #include <QRect>
@@ -10,6 +11,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
+
+#include <functional>
 
 class QOffscreenSurface;
 class QOpenGLContext;
@@ -49,6 +52,15 @@ class CarScreen : public QObject
     // screen marks it: some countries enforce limits with a tolerance. Set on
     // the car's Settings screen, persisted by the Controller.
     Q_PROPERTY(int speedTolerance READ speedTolerance WRITE setSpeedTolerance NOTIFY speedToleranceChanged)
+    // What routes keep off, where the router can: "toll", "motorway", "ferry",
+    // comma-separated ("" = nothing). Set on the car's Settings screen,
+    // persisted by the Controller.
+    Q_PROPERTY(QString routeAvoid READ routeAvoid WRITE setRouteAvoid NOTIFY routeAvoidChanged)
+    // A destination sent from the phone UI (its Destination page, or a geo:
+    // link opened with Carfish): {label, lat, lon}, empty when there is none.
+    // It waits here until a car screen takes it, shows its routes and calls
+    // takeSentDestination().
+    Q_PROPERTY(QVariantMap sentDestination READ sentDestination NOTIFY sentDestinationChanged)
     // Live traffic overlay (TomTom). The key is user-supplied (phone settings);
     // the toggle is flipped from a button on the car map and persisted by the
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
@@ -110,7 +122,27 @@ public:
     int density() const { return m_density; }
     // The head unit changed the layout mid-stream: move the UI, keep everything else.
     void setLayout(const QRect &contentRect, const QMargins &contentInsets);
+    // The car shows its own screen for a while (its settings, the radio, the
+    // reversing camera): stop drawing, keep the scene. It goes on working
+    // unseen, so a running route is still guided (and still reaches the
+    // instrument cluster), and the open pane and anything typed are there
+    // when the car shows us again: start() with the same scene, size and
+    // density picks it up where it was. stop() ends it for good.
+    void suspend();
+    bool suspended() const { return m_suspended; }
     void stop();
+
+    // The scene is drawn when something in it changed, at most `fps` times a
+    // second, then a few frames more (an encoder sharpens a still picture
+    // over them) and after that about once a second. requestFrame() has one
+    // drawn although nothing changed: the encoder was asked for a key frame.
+    void requestFrame();
+    // Whoever takes the frames and needs a while for each (the encoder's
+    // thread) says when it is still at the last one: no frame is drawn for
+    // it meanwhile. It calls consumerReady() when it is through, and the
+    // frame held back is drawn then. Null = frames are taken at once.
+    void setConsumerBusy(const std::function<bool()> &busy) { m_consumerBusy = busy; }
+    void consumerReady();
 
     bool nightMode() const;
     QString appVersion() const;
@@ -123,6 +155,11 @@ public:
     void setUiScale(int percent);
     int speedTolerance() const { return m_speedTolerance; }
     void setSpeedTolerance(int kmh);
+    QString routeAvoid() const { return m_routeAvoid; }
+    void setRouteAvoid(const QString &words);
+    QVariantMap sentDestination() const { return m_sentDestination; }
+    Q_INVOKABLE void sendDestination(const QString &label, double lat, double lon);
+    Q_INVOKABLE void takeSentDestination();
 
     QString trafficKey() const { return m_trafficKey; }
     void setTrafficKey(const QString &key);
@@ -194,6 +231,10 @@ public:
     void setPreviewTools(bool on) { m_previewTools = on; }
     Q_INVOKABLE void snapshot(const QString &name);
     Q_INVOKABLE void tap(qreal x, qreal y);
+    // A finger held at a point for `ms`, and one dragged from a point to
+    // another over `ms`.
+    Q_INVOKABLE void hold(qreal x, qreal y, int ms);
+    Q_INVOKABLE void swipe(qreal x0, qreal y0, qreal x1, qreal y1, int ms);
 
     // Let the car QML write a line to the device's durable log (carScreen.log),
     // so diagnostics from the map/UI survive next to the session log.
@@ -207,11 +248,18 @@ public:
     QObject *navBridge() const; // NavBridge*; defined in the .cpp (complete type)
 
 signals:
+    // A frame, top row first (stills, MirrorLink).
     void frameReady(const QImage &rgba);
+    // The same frame as it comes off the GPU: RGBX, bottom row first. For a
+    // consumer that converts every pixel anyway (the H.264 encoder): turning
+    // the picture over costs it nothing, and costs a copy here.
+    void rawFrameReady(const QImage &rgbxBottomUp);
     void nightModeChanged();
     void themeModeChanged();
     void rightHandDriveChanged();
     void speedToleranceChanged();
+    void routeAvoidChanged();
+    void sentDestinationChanged();
     void uiScaleChanged();
     void densityChanged();
     void trafficKeyChanged();
@@ -228,7 +276,9 @@ signals:
     void snapshotSaved(const QString &name); // preview only: the still is on disk
 
 private:
+    void tick();
     void render();
+    void sceneChanged();
     void updateOverlay();
 
     QQmlEngine *m_engine;
@@ -239,6 +289,9 @@ private:
     QOpenGLFramebufferObject *m_fbo = nullptr;
     QQmlComponent *m_component = nullptr;
     QQuickItem *m_root = nullptr;
+    QUrl m_qml;                            // what m_root was made from
+    QSize m_size;                          // the frame it is drawn into
+    bool m_suspended = false;              // scene kept, not drawn
     bool m_calibrating = false;
     bool m_previewTools = false;
     QString m_snapshotName;                // the still to save, "" = none
@@ -247,10 +300,18 @@ private:
     QQmlComponent *m_overlayComponent = nullptr;
     QQuickItem *m_overlay = nullptr;       // calibration marks, above m_root
     QTimer m_frameTimer;
+    bool m_dirty = true;                   // the scene changed since the last frame
+    int m_settle = 0;                      // frames still to draw after the last change
+    bool m_heldBack = false;               // a frame is due, the consumer was busy
+    QElapsedTimer m_sinceFrame;            // since the last frame was drawn
+    QImage m_frame;                        // the pixels read back, reused frame to frame
+    std::function<bool()> m_consumerBusy;
     bool m_nightMode = false;        // sensor value
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
     int m_speedTolerance = 0;
+    QString m_routeAvoid;
+    QVariantMap m_sentDestination;
     int m_uiScale = 100;
     int m_density = 0;
     QString m_trafficKey;
