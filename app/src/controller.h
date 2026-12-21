@@ -16,6 +16,7 @@ class QImage;
 
 class AppRegistry;
 class CarScreen;
+class HwEncoderTest;
 class TileStore;
 class DoomGame;
 class MprisController;
@@ -64,6 +65,17 @@ class Controller : public QObject
     Q_PROPERTY(QString mediaApp READ mediaApp WRITE setMediaApp NOTIFY mediaAppChanged)
     // Open Carfish and start wired Android Auto when a USB cable is plugged in.
     Q_PROPERTY(bool usbAutoStart READ usbAutoStart WRITE setUsbAutoStart NOTIFY usbAutoStartChanged)
+    // The car picture encoded by the phone's hardware H.264 encoder instead
+    // of the bundled software one. On where the phone has one, until it
+    // proves no use: an encoder that gives a car no picture is given up for
+    // the software encoder and switched off here. Switching it back on
+    // tries it first (hwEncoderTesting), and it only goes on if video came
+    // out. hwEncoderNote says why it is off, or how the try went.
+    // hwEncoderPossible: the phone has what it takes.
+    Q_PROPERTY(bool hwEncoder READ hwEncoder WRITE setHwEncoder NOTIFY hwEncoderChanged)
+    Q_PROPERTY(bool hwEncoderTesting READ hwEncoderTesting NOTIFY hwEncoderChanged)
+    Q_PROPERTY(QString hwEncoderNote READ hwEncoderNote NOTIFY hwEncoderChanged)
+    Q_PROPERTY(bool hwEncoderPossible READ hwEncoderPossible CONSTANT)
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
     // The map tile provider: one of tileProviders ([{id, name, about,
@@ -130,6 +142,15 @@ public:
     void setMediaApp(const QString &id);
     bool usbAutoStart() const;
     void setUsbAutoStart(bool on);
+    bool hwEncoder() const;
+    void setHwEncoder(bool on);
+    bool hwEncoderTesting() const { return m_hwTest != nullptr; }
+    QString hwEncoderNote() const;
+    bool hwEncoderPossible() const;
+    // Try the hardware encoder with test pictures of `size`; hwEncoderTested()
+    // has the outcome. apply: switch the setting on if it worked. savePath:
+    // keep the H.264 it made there.
+    void testHwEncoder(const QSize &size, bool apply, const QString &savePath = QString());
     // Automatic start (carfish-autostartd tells us over D-Bus, see AppAdaptor).
     // A car connected: mode "usb" (cable plugged into a USB host) or "wireless"
     // (a Bluetooth device whose rule is wireless; device = its BlueZ path).
@@ -217,6 +238,8 @@ signals:
     void mediaAppChanged();
     void btCarsChanged();
     void usbAutoStartChanged();
+    void hwEncoderChanged();
+    void hwEncoderTested(bool works, const QString &detail);
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void tileProviderChanged();
@@ -238,6 +261,8 @@ public:
 private:
     void startUsbAuto();                  // wired Android Auto for a plugged cable
     void syncAutostartService();          // the user unit running carfish-autostartd
+    void setHwEncoderState(bool on, const QString &note);
+    void markHwEncoderTrying(bool trying); // see the constructor
     void syncPreferredPlayer();
     void syncMapServers();                 // effective tile/routing URLs to the car map
     void wakeOsmScout();                   // start OSM Scout Server and keep it running
@@ -247,6 +272,7 @@ private:
     void startMirrorLinkSession(const QString &interface, const QString &address);
     QString mirrorLinkUuid();              // stable per install: the car remembers the phone by it
     void endSession(const QString &reason);
+    void releaseCarScene(); // the session is over: end the car UI it left suspended
     void launchBackendApps();
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
     void savePreviewFrame(const QImage &rgba); // write the preview PNG (throttled)
@@ -262,6 +288,10 @@ private:
     bool m_resumeWireless = false;  // USB took over from wireless: go back if no car answers
     QString m_resumeDevice;         // ... to this device
     QTimer m_usbAutoTimer;
+    mutable int m_hwPossible = -1;      // hwEncoderPossible(), -1 = not looked yet
+    HwEncoderTest *m_hwTest = nullptr;  // the hardware encoder is being tried
+    bool m_hwTestApply = false;
+    QTimer m_hwSettled;                 // the hardware encoder has run this long in a session
     int m_usbReconnects = 0;            // automatic USB reconnects in a row
     bool m_usbReconnectPending = false; // one is scheduled (cancelled by Stop)
     QElapsedTimer m_sessionClock;       // since the current session started

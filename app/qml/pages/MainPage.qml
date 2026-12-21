@@ -191,6 +191,25 @@ Page {
                 onTextChanged: controller.certPath = text
             }
 
+            TextSwitch {
+                visible: protocolBox.androidAuto
+                enabled: controller.hwEncoderPossible && !controller.running && !controller.hwEncoderTesting
+                automaticCheck: false
+                checked: controller.hwEncoder
+                busy: controller.hwEncoderTesting
+                text: qsTr("Hardware video encoder")
+                description: !controller.hwEncoderPossible
+                             ? qsTr("This phone has no hardware encoder Carfish can use.")
+                             : controller.hwEncoderTesting
+                               ? qsTr("Trying it…")
+                               : (controller.hwEncoderNote !== "" ? controller.hwEncoderNote + " " : "")
+                                 + qsTr("The phone's own H.264 encoder makes the car picture: less work "
+                                        + "for the processor, a cooler phone. If it gives a car no picture, "
+                                        + "Carfish goes back to its own encoder and switches this off; "
+                                        + "switching it on again tries it first.")
+                onClicked: controller.hwEncoder = !controller.hwEncoder
+            }
+
             TextField {
                 width: parent.width
                 visible: protocolBox.androidAuto
