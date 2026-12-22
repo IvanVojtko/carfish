@@ -39,6 +39,12 @@ class CarScreen : public QObject
     // Right-hand drive: the car UI mirrors (nav rail and map controls on the
     // right, the driver's side). Set on the car's Settings screen.
     Q_PROPERTY(bool rightHandDrive READ rightHandDrive WRITE setRightHandDrive NOTIFY rightHandDriveChanged)
+    // Where the menu bar (the car UI's nav rail) docks: "left", "right",
+    // "top", "bottom", or "auto" (the driver's side, or the bottom on a
+    // screen taller than wide). Apart from the driving side: some cars keep
+    // their own controls along one edge, some screens stand upright. Set on
+    // the car's Settings screen, persisted by the Controller.
+    Q_PROPERTY(QString railSide READ railSide WRITE setRailSide NOTIFY railSideChanged)
     // The head unit's screen density (dpi) as it reported it for the chosen
     // video mode; 0 = not known (MirrorLink, a preview without one). The car
     // QML sizes itself from it, so text and touch targets come out the same
@@ -66,6 +72,10 @@ class CarScreen : public QObject
     // Controller. Both are read by the map QML as carScreen.trafficKey / .trafficEnabled.
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
+    // The traffic layer colours only the roads where traffic is slow; the ones
+    // that flow stay plain. Set on the car's Settings screen, persisted by the
+    // Controller.
+    Q_PROPERTY(bool trafficSlowOnly READ trafficSlowOnly WRITE setTrafficSlowOnly NOTIFY trafficSlowOnlyChanged)
     // Map tile URL template ({z}/{x}/{y}, optional {s}) and OSRM routing server
     // (or "tomtom" for TomTom's routing with the traffic key),
     // from the phone settings; always valid (the defaults when unset).
@@ -151,6 +161,8 @@ public:
     void setThemeMode(const QString &mode);
     bool rightHandDrive() const { return m_rightHandDrive; }
     void setRightHandDrive(bool on);
+    QString railSide() const { return m_railSide; }
+    void setRailSide(const QString &side);
     int uiScale() const { return m_uiScale; }
     void setUiScale(int percent);
     int speedTolerance() const { return m_speedTolerance; }
@@ -165,6 +177,8 @@ public:
     void setTrafficKey(const QString &key);
     bool trafficEnabled() const { return m_trafficEnabled; }
     void setTrafficEnabled(bool on);
+    bool trafficSlowOnly() const { return m_trafficSlowOnly; }
+    void setTrafficSlowOnly(bool on);
     // Where the map's tiles come from: what the chosen provider offers.
     struct TileSource {
         QString url, nightUrl, hiUrl, hiNightUrl, attribution;
@@ -257,6 +271,7 @@ signals:
     void nightModeChanged();
     void themeModeChanged();
     void rightHandDriveChanged();
+    void railSideChanged();
     void speedToleranceChanged();
     void routeAvoidChanged();
     void sentDestinationChanged();
@@ -264,6 +279,7 @@ signals:
     void densityChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
+    void trafficSlowOnlyChanged();
     void tileUrlChanged();
     void routingUrlChanged();
     void mapHeadingUpChanged();
@@ -309,6 +325,7 @@ private:
     bool m_nightMode = false;        // sensor value
     QString m_themeMode = QStringLiteral("auto");
     bool m_rightHandDrive = false;
+    QString m_railSide = QStringLiteral("auto");
     int m_speedTolerance = 0;
     QString m_routeAvoid;
     QVariantMap m_sentDestination;
@@ -316,6 +333,7 @@ private:
     int m_density = 0;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
+    bool m_trafficSlowOnly = false;
     TileSource m_tiles;
     QString m_routingUrl;
     bool m_mapHeadingUp = false;

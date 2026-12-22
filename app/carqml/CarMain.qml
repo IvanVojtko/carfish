@@ -7,10 +7,11 @@ import Sailfish.Silica 1.0
 // the negotiated content rect) and receives the car's touch events.
 //
 // Layout: the map fills the screen; over it sit a docked navigation rail (at
-// the driver's edge, or along the bottom on a tall screen), glass cards for
-// the turn and the trip, round map buttons, and a docked "now playing" panel.
-// The other rail entries (phone, apps, settings, games) open panes that fill
-// the area beside the rail.
+// the driver's edge, or along the bottom on a tall screen, unless the car
+// Settings put it on another edge), glass cards for the turn and the trip,
+// round map buttons, and a docked "now playing" panel. The other rail entries
+// (phone, apps, settings, games) open panes that fill the area beside the
+// rail.
 //
 // Silica's sizes (Theme.itemSizeSmall, Theme.fontSizeMedium, the icons) are the
 // phone's, not the car's. So everything but the map lives in one container
@@ -89,51 +90,69 @@ Rectangle {
     readonly property real uiH: height / root.carScale
     readonly property bool landscape: width >= height
 
-    // Right-hand drive (car Settings screen): the whole layout mirrors so the
-    // nav rail and map controls sit on the driver's side.
+    // Right-hand drive (car Settings screen): the layout mirrors so the map
+    // controls (and the rail, where it docks by itself) sit on the driver's
+    // side.
     readonly property bool rhd: root.hasCar && carScreen.rightHandDrive === true
 
     // --- layout (Theme units) ---
+    // The edge the rail docks at. By itself: the driver's side, or the bottom
+    // on a screen taller than wide. The car Settings can name an edge, apart
+    // from the driving side: a car may keep its own controls along one edge.
+    readonly property string railPref: root.hasCar && carScreen.railSide !== undefined ? carScreen.railSide : "auto"
+    readonly property string railSide: root.railPref === "left" || root.railPref === "right"
+                                       || root.railPref === "top" || root.railPref === "bottom"
+                                       ? root.railPref
+                                       : (root.landscape ? (root.rhd ? "right" : "left") : "bottom")
+    readonly property bool railVertical: root.railSide === "left" || root.railSide === "right"
     readonly property real railT: Theme.itemSizeMedium
-    readonly property real railX: root.landscape && root.rhd ? root.uiW - root.railT : 0
-    readonly property real railY: root.landscape ? 0 : root.uiH - root.railT
-    readonly property real railW: root.landscape ? root.railT : root.uiW
-    readonly property real railH: root.landscape ? root.uiH : root.railT
-    // content box (beside / above the rail): the panes fill it.
-    readonly property real cx: root.landscape && !root.rhd ? root.railT : 0
-    readonly property real cw: root.landscape ? root.uiW - root.railT : root.uiW
-    readonly property real ch: (root.landscape ? root.uiH : root.uiH - root.railT) - root.cy
-    // Its top: under the call bar (CallBar.qml) while that is there. A call
-    // does not take the screen from the map: the bar docks along the top of
-    // the content box, which gets that much lower. On the Phone pane, which
-    // shows the call itself, there is no bar.
+    readonly property real railX: root.railSide === "right" ? root.uiW - root.railT : 0
+    readonly property real railY: root.railSide === "bottom" ? root.uiH - root.railT : 0
+    readonly property real railW: root.railVertical ? root.railT : root.uiW
+    readonly property real railH: root.railVertical ? root.uiH : root.railT
+    // content box (beside the rail): the panes fill it.
+    readonly property real cx: root.railSide === "left" ? root.railT : 0
+    readonly property real cw: root.railVertical ? root.uiW - root.railT : root.uiW
+    readonly property real boxTop: root.railSide === "top" ? root.railT : 0
+    readonly property real boxH: root.railVertical ? root.uiH : root.uiH - root.railT
+    readonly property real ch: root.boxH - root.callOff
+    readonly property real cy: root.boxTop + root.callOff
+    // The box is clearly wider than tall: now playing is a column at its far
+    // side, otherwise a strip along its bottom. (Its shape, not the screen's:
+    // a rail along the top of a wide screen leaves a wide box, one at the side
+    // of an upright screen a narrow one.)
+    readonly property bool wideBox: root.cw > root.boxH * 1.1
+    // A call does not take the screen from the map: the call bar (CallBar.qml)
+    // docks along the top of the content box, which gets that much lower. On
+    // the Phone pane, which shows the call itself, there is no bar.
     readonly property bool inCall: !!root.phoneSrc && root.phoneSrc.hasCall === true
     readonly property bool callBarShown: root.inCall && root.activeApp !== "phone"
     readonly property real callBarH: Theme.itemSizeMedium
-    property real cy: root.callBarShown ? root.callBarH : 0
-    Behavior on cy { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
+    property real callOff: root.callBarShown ? root.callBarH : 0
+    Behavior on callOff { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
 
     // which rail item is active: "maps"/"media" show the dashboard, "apps" the
     // app launcher, "phone" the phone screen, "settings" the car settings.
     readonly property bool onDash: activeApp === "maps" || activeApp === "media"
 
-    // The now-playing panel: a column docked at the far side (landscape) or a
-    // strip above the rail (portrait); a slimmer bar under a full-screen map.
+    // The now-playing panel: a column docked at the far side (wide box) or a
+    // strip along the bottom (a narrow one); a slimmer bar under a full-screen
+    // map.
     readonly property real medColW: Math.round(Math.max(Theme.itemSizeHuge * 2,
                                                         Math.min(root.cw * 0.3, Theme.itemSizeHuge * 2.8)))
     // A strip too narrow for the title beside the buttons (an upright screen)
     // is higher: there the buttons go under the title (NowPlaying.stacked).
-    readonly property bool stripStacked: !root.landscape && root.cw < Theme.itemSizeHuge * 4.5
+    readonly property bool stripStacked: !root.wideBox && root.cw < Theme.itemSizeHuge * 4.5
     readonly property real stripH: Theme.itemSizeExtraLarge + Theme.paddingLarge
                                    + (root.stripStacked ? Theme.itemSizeSmall - Theme.paddingLarge : 0)
     readonly property real minibarH: Theme.itemSizeLarge
-    readonly property bool medColumn: root.landscape && !root.mapExpanded
+    readonly property bool medColumn: root.wideBox && !root.mapExpanded
     readonly property real medW: root.medColumn ? root.medColW : root.cw
-    // (A call's bar takes the place of the bar under a full-screen map on a
-    // landscape screen: there is no height for both and the driving cards.)
+    // (A call's bar takes the place of the bar under a full-screen map in a
+    // wide box: there is no height for both and the driving cards.)
     readonly property real medH: root.medColumn ? root.ch
                                  : !root.mapExpanded ? root.stripH
-                                 : (root.callBarShown && root.landscape ? 0 : root.minibarH)
+                                 : (root.callBarShown && root.wideBox ? 0 : root.minibarH)
     readonly property real medX: root.medColumn && !root.rhd ? root.cx + root.cw - root.medW : root.cx
     readonly property real medY: root.cy + root.ch - root.medH
 
@@ -205,13 +224,13 @@ Rectangle {
     readonly property var navMap: (realMap.status === Loader.Ready && realMap.item) ? realMap.item : null
     readonly property bool navigating: navMap ? navMap.navigating : false
 
-    // A small landscape screen: beside now playing the map is too narrow for
+    // A small wide box: beside now playing the map is too narrow for
     // the turn, the trip and the speed. So while a route is driven the map
     // has the screen (now playing as the bar under it): a route that starts
     // expands it, and when now playing is opened it goes back to the bar by
     // itself, a while after the last touch. MapChrome shows a shorter trip
     // card meanwhile.
-    readonly property bool narrowSplit: root.landscape && root.cw - root.medColW < Theme.itemSizeHuge * 3.7
+    readonly property bool narrowSplit: root.wideBox && root.cw - root.medColW < Theme.itemSizeHuge * 3.7
     onNavigatingChanged: if (root.navigating && root.narrowSplit && root.onDash) root.mapExpanded = true
     Timer {
         id: backToMap
@@ -476,7 +495,7 @@ Rectangle {
 
         CallBar {
             car: root
-            visible: root.cy > 0
+            visible: root.callOff > 0
             x: root.cx; y: root.cy - root.callBarH; width: root.cw; height: root.callBarH
         }
 

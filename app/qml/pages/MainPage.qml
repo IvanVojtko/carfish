@@ -135,6 +135,44 @@ Page {
                 }
             }
 
+            TextSwitch {
+                visible: protocolBox.mirrorLink
+                enabled: !controller.running
+                automaticCheck: false
+                checked: controller.mirrorLinkClaimCertified
+                text: qsTr("Report as certified")
+                description: qsTr("Tells the car Carfish is certified for driving, so a car that takes "
+                                  + "the phone's word keeps the picture while moving. The phone has no "
+                                  + "real certification: a car that checks will still hide it. This "
+                                  + "lifts a safety lock; you are the one deciding to.")
+                onClicked: controller.mirrorLinkClaimCertified = !controller.mirrorLinkClaimCertified
+            }
+
+            TextField {
+                width: parent.width
+                visible: protocolBox.mirrorLink
+                enabled: !controller.running
+                label: qsTr("Application certificate (optional)")
+                placeholderText: qsTr("Application certificate file (optional)")
+                text: controller.mirrorLinkCertPath
+                onTextChanged: controller.mirrorLinkCertPath = text
+                inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+            }
+
+            Label {
+                visible: protocolBox.mirrorLink
+                x: Theme.horizontalPageMargin
+                width: parent.width - 2 * x
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.fontSizeExtraSmall
+                color: controller.mirrorLinkCertStatus.indexOf("Ready") === 0 ? "#34c759"
+                     : controller.mirrorLinkCertStatus !== "" ? "#ff6b5b" : Theme.secondaryColor
+                text: controller.mirrorLinkCertStatus !== "" ? controller.mirrorLinkCertStatus
+                    : qsTr("For a test head unit set up to trust a certificate of your own: the "
+                           + "file is sent as it is when the car asks. A car as it left the "
+                           + "factory rejects it.")
+            }
+
             ComboBox {
                 id: modeBox
                 visible: protocolBox.androidAuto

@@ -52,6 +52,15 @@ class Controller : public QObject
     // differ; one that lists the phone but never shows it may take another.
     Q_PROPERTY(QStringList mirrorLinkProfiles READ mirrorLinkProfiles CONSTANT)
     Q_PROPERTY(QString mirrorLinkProfile READ mirrorLinkProfile WRITE setMirrorLinkProfile NOTIFY mirrorLinkProfileChanged)
+    // Report the applications as certified (MirrorLinkSession::Config::
+    // claimCertified): lifts the driving lock of a head unit that trusts what
+    // the phone says. Off by default; applies from the next session.
+    Q_PROPERTY(bool mirrorLinkClaimCertified READ mirrorLinkClaimCertified WRITE setMirrorLinkClaimCertified NOTIFY mirrorLinkClaimCertifiedChanged)
+    // A file whose contents answer the car's certificate query as they are
+    // (Config::appCertificate), for a bench unit set up to trust it; "" = none.
+    // The status says whether it can be read, for the main page.
+    Q_PROPERTY(QString mirrorLinkCertPath READ mirrorLinkCertPath WRITE setMirrorLinkCertPath NOTIFY mirrorLinkCertPathChanged)
+    Q_PROPERTY(QString mirrorLinkCertStatus READ mirrorLinkCertStatus NOTIFY mirrorLinkCertPathChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     // The app version (package version on RPM builds), shown on the main page.
@@ -133,6 +142,11 @@ public:
     QStringList mirrorLinkProfiles() const;
     QString mirrorLinkProfile() const;
     void setMirrorLinkProfile(const QString &name);
+    bool mirrorLinkClaimCertified() const;
+    void setMirrorLinkClaimCertified(bool on);
+    QString mirrorLinkCertPath() const;
+    void setMirrorLinkCertPath(const QString &path);
+    QString mirrorLinkCertStatus() const;
     bool running() const { return m_running; }
     QString state() const { return m_state; }
     QString version() const;
@@ -250,6 +264,8 @@ signals:
     void modeChanged();
     void protocolChanged();
     void mirrorLinkProfileChanged();
+    void mirrorLinkClaimCertifiedChanged();
+    void mirrorLinkCertPathChanged();
     void runningChanged();
     void stateChanged();
     void logChanged();

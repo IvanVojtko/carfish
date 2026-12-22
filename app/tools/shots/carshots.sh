@@ -15,8 +15,13 @@
 #   SSH_KEY   private key                  (default the SDK's emulator key)
 #   OUT       where the stills go          (default ./carfish-shots)
 #   SIZES     names from the table below   (default: all)
-#   LOOKS     night day rhd                (default: night day)
+#   LOOKS     night day rhd, or an edge for the menu bar
+#             (night): left right top bottom   (default: night day)
 #   UI_SCALE  the car Settings' size, percent  (default 100)
+#   TRAFFIC   a folder of saved TomTom flow tiles at zoom 15 around the sample
+#             position, flow-<style>-15-<x>-<y>.png with <style> relative and
+#             reduced-sensitivity: adds the states traffic, traffic-slow and
+#             settings-traffic (left out without it; no key is needed here)
 #
 # The stills show a fixed sample position in Helsinki and made-up contacts:
 # the scene switches the map to drive.nmea before it routes anywhere.
@@ -32,7 +37,8 @@ SSH_KEY=${SSH_KEY:-$HOME/SailfishOS/vmshare/ssh/private_keys/sdk}
 OUT=${OUT:-$PWD/carfish-shots}
 SIZES=${SIZES:-wide hd small ford fordlow tall fullhd}
 LOOKS=${LOOKS:-night day}
-ALL=drive,nav,roundabout,speeding,panned,overview,preview,pin,map,split,nomedia,search,search-typing,search-results,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-banner,call-bar,call-incoming,call-active,call-keypad,settings,apps,games
+ALL=drive,nav,roundabout,speeding,panned,overview,preview,pin,map,split,nomedia,search,search-typing,search-results,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-banner,call-bar,call-incoming,call-active,call-keypad,settings,settings-menubar,apps,games
+[ -n "$TRAFFIC" ] && ALL=$ALL,traffic,traffic-slow,settings-traffic
 PLAN=${1:-$ALL}
 
 # WxH, or WxH@DPI with the density a head unit reported for that mode (the UI
@@ -66,6 +72,7 @@ dev() { ssh $OPTS -p "$SSH_PORT" "$SSH_HOST" "$@"; }
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 cp "$CARQML"/*.qml "$CARQML"/*.png "$HERE/CarShots.qml" "$HERE/drive.nmea" "$HERE/cover.png" "$STAGE/"
+[ -n "$TRAFFIC" ] && cp "$TRAFFIC"/flow-*.png "$STAGE/"
 mkdir -p "$OUT"
 COUNT=$(echo "$PLAN" | tr ',' '\n' | wc -l)
 # How long one run may take: each state its seconds, the tap test its own
@@ -79,11 +86,12 @@ for name in $SIZES; do
     dpi=
     case $mode in *@*) dpi="--preview-dpi ${mode#*@}" ;; esac
     for look in $LOOKS; do
-        night=true; rhd=false
+        night=true; rhd=false; rail=auto
         [ "$look" = day ] && night=false
         [ "$look" = rhd ] && rhd=true
+        case $look in left|right|top|bottom) rail=$look ;; esac
         tag=$name-$look
-        echo "{ \"tag\": \"$tag\", \"night\": $night, \"rhd\": $rhd, \"uiScale\": ${UI_SCALE:-100}, \"settle\": 2600, \"plan\": [\"$(echo "$PLAN" | sed 's/,/","/g')\"] }" > "$STAGE/shots.json"
+        echo "{ \"tag\": \"$tag\", \"night\": $night, \"rhd\": $rhd, \"rail\": \"$rail\", \"uiScale\": ${UI_SCALE:-100}, \"settle\": 2600, \"plan\": [\"$(echo "$PLAN" | sed 's/,/","/g')\"] }" > "$STAGE/shots.json"
         dev 'rm -rf ~/carfish-uishots; mkdir -p ~/carfish-uishots ~/carfish-shots; rm -f ~/carfish-shots/'"$tag"'-*.png'
         scp -q $OPTS -P "$SSH_PORT" "$STAGE"/* "$SSH_HOST":carfish-uishots/
         dev "export XDG_RUNTIME_DIR=/run/user/100000 WAYLAND_DISPLAY=/run/display/wayland-0 QT_QPA_PLATFORM=wayland DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/100000/dbus/user_bus_socket

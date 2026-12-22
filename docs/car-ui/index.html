@@ -33,7 +33,8 @@ rules it follows, and every state as it renders. Carfish is the phone side of An
 its car screen is made of Sailfish Silica components and wears the phone's ambience.</p>
 <nav><a href="#principles">Principles</a><a href="#anatomy">Anatomy</a><a href="#colour">Colour</a>
 <a href="#size">Size</a><a href="#parts">Parts</a><a href="#screens">Screens</a><a href="#day">Day</a>
-<a href="#sizes">Screen sizes</a><a href="#rhd">Right-hand drive</a><a href="#rules">Rules for new screens</a>
+<a href="#sizes">Screen sizes</a><a href="#rhd">Right-hand drive</a><a href="#menubar">Menu bar position</a>
+<a href="#rules">Rules for new screens</a>
 <a href="#stills">Making the stills</a></nav>
 <div class="grid g1"><figure class=""><a href="img/wide-night-drive.webp"><img width="1920" height="720" src="img/wide-night-drive.webp" alt="Map and music while navigating, 1920 × 720, night."></a><figcaption>Map and music while navigating, 1920 × 720, night.</figcaption></figure></div>
 <div class="note">Every picture here is a frame from the real build, rendered by
@@ -63,13 +64,15 @@ passenger.</li>
 <table>
 <tr><th style="width:22%">Part</th><th>What it is</th></tr>
 <tr><td>Navigation rail</td><td>A docked panel at the driver's edge (along the bottom on a screen taller
-than wide), one <code>Theme.itemSizeMedium</code> thick. The time, then Maps, Music, Phone and Entertainment;
+than wide, or on the edge picked in Settings: see <a href="#menubar">Menu bar position</a>), one
+<code>Theme.itemSizeMedium</code> thick. The time, then Maps, Music, Phone and Entertainment;
 Apps and Settings at the far end. The open app has its icon in the highlight colour, a wash that fades
 away from the screen edge, and a bar at the edge.</td></tr>
 <tr><td>Map buttons</td><td>Round glass buttons in a column beside the rail: live traffic (when a key is set),
 the compass (north-up, heading-up, 3D), search. Zoom is a glass pill at the bottom of the column.</td></tr>
 <tr><td>Turn card</td><td>Glass, top, beside the buttons. The arrow and the distance in the highlight colour,
-the street to turn onto in the primary colour. Lanes sit above when the route knows them: the lanes to
+the street to turn onto in the primary colour. Lanes sit above when the route knows them (and the map is high enough for them over the
+notes): the lanes to
 take in the highlight colour, the rest faint. A roundabout is drawn as one, with its exit number.</td></tr>
 <tr><td>Trip card</td><td>Glass, bottom. The time left, large, in the highlight colour (amber from three
 minutes of traffic delay, red from ten); then distance, arrival time and the battery at arrival; then
@@ -79,8 +82,8 @@ chip; beside now playing on a small screen it is the two lines alone.</td></tr>
 until the offer ends), a charging stop, a low battery at arrival (red).</td></tr>
 <tr><td>Speed chip</td><td>Glass, far bottom corner: the posted limit as a road sign and the speed beside
 it. The chip turns red above the limit plus the tolerance set in Settings.</td></tr>
-<tr><td>Now playing</td><td>A docked panel: a column at the far side in landscape, a strip above the rail
-in portrait, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
+<tr><td>Now playing</td><td>A docked panel: a column at the far side where the area beside the rail is
+clearly wider than tall, a strip along its bottom where it is not, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
 and a wide play button in the highlight colour. Where a strip is too narrow for the title beside the
 buttons, it is higher and the buttons go under the title.</td></tr>
 <tr><td>Call bar</td><td>A call does not take the screen. A docked bar along the top of everything beside
@@ -188,6 +191,10 @@ draws in an offscreen frame</td></tr>
 <div class="grid g2"><figure class=""><a href="img/wide-night-drive.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-drive.webp" alt="Map and music, navigating"></a><figcaption>Map and music, navigating</figcaption></figure><figure class=""><a href="img/wide-night-nav.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nav.webp" alt="Full map: lanes, a faster route on offer"></a><figcaption>Full map: lanes, a faster route on offer</figcaption></figure><figure class=""><a href="img/wide-night-roundabout.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-roundabout.webp" alt="Roundabout, third exit"></a><figcaption>Roundabout, third exit</figcaption></figure><figure class=""><a href="img/wide-night-speeding.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-speeding.webp" alt="Over the limit (40 posted, 5 tolerated)"></a><figcaption>Over the limit (40 posted, 5 tolerated)</figcaption></figure><figure class=""><a href="img/wide-night-map.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-map.webp" alt="Full map, no route"></a><figcaption>Full map, no route</figcaption></figure><figure class=""><a href="img/wide-night-split.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-split.webp" alt="Map and music, no route"></a><figcaption>Map and music, no route</figcaption></figure><figure class=""><a href="img/wide-night-nomedia.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nomedia.webp" alt="No music player open"></a><figcaption>No music player open</figcaption></figure><figure class=""><a href="img/wide-night-queue.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-queue.webp" alt="Play queue"></a><figcaption>Play queue</figcaption></figure></div>
 <h3>The map under a finger, and routes before they are driven</h3>
 <div class="grid g2"><figure class=""><a href="img/wide-night-panned.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-panned.webp" alt="The map dragged away from the car"></a><figcaption>The map dragged away from the car</figcaption></figure><figure class=""><a href="img/wide-night-overview.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-overview.webp" alt="The whole route that is left"></a><figcaption>The whole route that is left</figcaption></figure><figure class=""><a href="img/wide-night-pin.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-pin.webp" alt="A place picked by a long press"></a><figcaption>A place picked by a long press</figcaption></figure><figure class=""><a href="img/wide-night-preview.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-preview.webp" alt="Routes to a destination, before starting"></a><figcaption>Routes to a destination, before starting</figcaption></figure></div>
+<h3>Live traffic</h3><p>With a TomTom key the map colours the roads by how traffic moves.
+<i>Only slow traffic</i> in Settings leaves the roads that flow plain and colours just the slow ones, amber
+to red (closed roads stay grey): no colour means nothing to worry about.</p>
+<div class="grid g2"><figure class=""><a href="img/wide-night-traffic.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-traffic.webp" alt="Live traffic: every road coloured"></a><figcaption>Live traffic: every road coloured</figcaption></figure><figure class=""><a href="img/wide-night-traffic-slow.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-traffic-slow.webp" alt="Live traffic: only slow traffic"></a><figcaption>Live traffic: only slow traffic</figcaption></figure><figure class=""><a href="img/wide-day-traffic.webp"><img loading="lazy" width="1920" height="720" src="img/wide-day-traffic.webp" alt="Every road coloured, day"></a><figcaption>Every road coloured, day</figcaption></figure><figure class=""><a href="img/wide-day-traffic-slow.webp"><img loading="lazy" width="1920" height="720" src="img/wide-day-traffic-slow.webp" alt="Only slow traffic, day"></a><figcaption>Only slow traffic, day</figcaption></figure><figure class=""><a href="img/wide-night-settings-traffic.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-settings-traffic.webp" alt="Settings: only slow traffic"></a><figcaption>Settings: only slow traffic</figcaption></figure></div>
 <h3>Destination search</h3>
 <p>On this wide, low screen the keyboard sits beside the list. Where it sits under the list
 (the second row: 1280 × 720), the Search key or moving the list puts it away.</p>
@@ -218,6 +225,24 @@ how many Theme pixels there are.</p>
 controls go to the driver's side, now playing and the speed to the other.</p>
 <div class="grid g2"><figure class=""><a href="img/wide-rhd-drive.webp"><img loading="lazy" width="1920" height="720" src="img/wide-rhd-drive.webp" alt="Map and music, navigating"></a><figcaption>Map and music, navigating</figcaption></figure><figure class=""><a href="img/wide-rhd-nav.webp"><img loading="lazy" width="1920" height="720" src="img/wide-rhd-nav.webp" alt="Full map: lanes, a faster route on offer"></a><figcaption>Full map: lanes, a faster route on offer</figcaption></figure></div>
 <div class="grid g4"><figure class=""><a href="img/ford-rhd-drive.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-rhd-drive.webp" alt="Map and music, navigating"></a><figcaption>Map and music, navigating</figcaption></figure><figure class=""><a href="img/ford-rhd-nav.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-rhd-nav.webp" alt="Full map: lanes, a faster route on offer"></a><figcaption>Full map: lanes, a faster route on offer</figcaption></figure><figure class=""><a href="img/ford-rhd-settings.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-rhd-settings.webp" alt="Settings"></a><figcaption>Settings</figcaption></figure></div>
+<h2 id="menubar">Menu bar position</h2><p>By itself the rail docks at the driver's edge, or
+along the bottom on a screen taller than wide. Settings can put it on any of the four edges instead,
+apart from the driving side: some cars keep their own controls along one edge of the screen, and some
+screens stand upright. The map buttons stay on the driver's side wherever the rail is; along the top or
+the bottom the rail's own order starts from the driver's side too.</p>
+<p>Everything else is laid out in the area the rail leaves. Where that area is clearly wider than tall
+(more than 1.1 times), now playing is a column at its far side; otherwise it is a strip along its
+bottom. So a rail along the top of a wide screen keeps the column, and a rail at the side of an upright
+screen keeps the strip.</p>
+<div class="grid g2"><figure class=""><a href="img/wide-night-settings-menubar.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-settings-menubar.webp" alt="Menu bar in Settings, 1920 × 720"></a><figcaption>Menu bar in Settings, 1920 × 720</figcaption></figure><figure class=""><a href="img/ford-night-settings-menubar.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-night-settings-menubar.webp" alt="The same on an upright panel, 1042 × 1080"></a><figcaption>The same on an upright panel, 1042 × 1080</figcaption></figure></div>
+<h3>1920 × 720: top, bottom, right</h3>
+<div class="grid g2"><figure class=""><a href="img/wide-top-drive.webp"><img loading="lazy" width="1920" height="720" src="img/wide-top-drive.webp" alt="Along the top"></a><figcaption>Along the top</figcaption></figure><figure class=""><a href="img/wide-top-nav.webp"><img loading="lazy" width="1920" height="720" src="img/wide-top-nav.webp" alt="Along the top, full map"></a><figcaption>Along the top, full map</figcaption></figure><figure class=""><a href="img/wide-bottom-drive.webp"><img loading="lazy" width="1920" height="720" src="img/wide-bottom-drive.webp" alt="Along the bottom"></a><figcaption>Along the bottom</figcaption></figure><figure class=""><a href="img/wide-bottom-call-bar.webp"><img loading="lazy" width="1920" height="720" src="img/wide-bottom-call-bar.webp" alt="Along the bottom, in a call"></a><figcaption>Along the bottom, in a call</figcaption></figure><figure class=""><a href="img/wide-right-drive.webp"><img loading="lazy" width="1920" height="720" src="img/wide-right-drive.webp" alt="On the right with left-hand drive"></a><figcaption>On the right with left-hand drive</figcaption></figure><figure class=""><a href="img/wide-right-nav.webp"><img loading="lazy" width="1920" height="720" src="img/wide-right-nav.webp" alt="On the right, full map: the map buttons stay on the left"></a><figcaption>On the right, full map: the map buttons stay on the left</figcaption></figure></div>
+<h3>1042 × 1080 upright panel: left, right, top</h3>
+<div class="grid g4"><figure class=""><a href="img/ford-left-drive.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-left-drive.webp" alt="On the left"></a><figcaption>On the left</figcaption></figure><figure class=""><a href="img/ford-right-drive.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-right-drive.webp" alt="On the right"></a><figcaption>On the right</figcaption></figure><figure class=""><a href="img/ford-top-drive.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-top-drive.webp" alt="Along the top"></a><figcaption>Along the top</figcaption></figure><figure class=""><a href="img/ford-top-call-bar.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-top-call-bar.webp" alt="Along the top, in a call"></a><figcaption>Along the top, in a call</figcaption></figure></div>
+<h3>800 × 480: top</h3><p>The least room: a call's bar under the menu bar leaves a low map, and the lane row gives way to the notes.</p>
+<div class="grid g2"><figure class=""><a href="img/small-top-drive.webp"><img loading="lazy" width="800" height="480" src="img/small-top-drive.webp" alt="Along the top"></a><figcaption>Along the top</figcaption></figure><figure class=""><a href="img/small-top-nav.webp"><img loading="lazy" width="800" height="480" src="img/small-top-nav.webp" alt="Along the top, full map"></a><figcaption>Along the top, full map</figcaption></figure><figure class=""><a href="img/small-top-call-bar.webp"><img loading="lazy" width="800" height="480" src="img/small-top-call-bar.webp" alt="Along the top, in a call"></a><figcaption>Along the top, in a call</figcaption></figure><figure class=""><a href="img/small-top-settings.webp"><img loading="lazy" width="800" height="480" src="img/small-top-settings.webp" alt="Along the top, Settings"></a><figcaption>Along the top, Settings</figcaption></figure></div>
+<h3>720 × 1280 upright screen: left, top</h3>
+<div class="grid g4"><figure class=""><a href="img/tall-left-drive.webp"><img loading="lazy" width="720" height="1280" src="img/tall-left-drive.webp" alt="On the left"></a><figcaption>On the left</figcaption></figure><figure class=""><a href="img/tall-left-nav.webp"><img loading="lazy" width="720" height="1280" src="img/tall-left-nav.webp" alt="On the left, full map"></a><figcaption>On the left, full map</figcaption></figure><figure class=""><a href="img/tall-top-drive.webp"><img loading="lazy" width="720" height="1280" src="img/tall-top-drive.webp" alt="Along the top"></a><figcaption>Along the top</figcaption></figure><figure class=""><a href="img/tall-top-call-bar.webp"><img loading="lazy" width="720" height="1280" src="img/tall-top-call-bar.webp" alt="Along the top, in a call"></a><figcaption>Along the top, in a call</figcaption></figure></div>
 <h2 id="rules">Rules for new screens</h2>
 <ol>
 <li><b>Start from <code>CarPane</code></b> for anything that covers the map, and give it a title. Open it
@@ -239,6 +264,9 @@ a neighbour.</li>
 <li><b>Over the map: glass, rounded, clear of the corners' occupants.</b> Docked things are flush with the
 edge and have a hairline where they meet the map.</li>
 <li><b>Mirror it.</b> Anything placed by side must follow <code>car.rhd</code>.</li>
+<li><b>Do not assume where the rail is.</b> It may be on any edge: lay a part out in the area beside it
+(<code>car.cx</code>, <code>car.cy</code>, <code>car.cw</code>, <code>car.ch</code>) and ask
+<code>car.wideBox</code>, not the screen's orientation, whether that area is wide.</li>
 <li><b>A pane's size can change while it is open</b> (the call bar takes its top). Lay its content out from
 the pane's width and height; an item pinned by an anchor and a position at once keeps the size it was
 built with.</li>
@@ -250,5 +278,5 @@ be touched.</li>
 phone), runs the installed build in preview mode once per screen size and look, walks through the states
 and fetches a PNG of each. The same scene can tap through the UI the way the car's touch screen does and
 reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder of stills into this page.</p>
-<footer>63 stills; page generated at commit 5c593c7 (2026-12-21). Map data © OpenStreetMap contributors.</footer>
+<footer>88 stills; page generated at commit f087882 (2026-12-22). Map data © OpenStreetMap contributors; traffic © TomTom.</footer>
 </main></body></html>
