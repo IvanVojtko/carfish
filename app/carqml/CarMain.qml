@@ -102,7 +102,16 @@ Rectangle {
     // content box (beside / above the rail): the panes fill it.
     readonly property real cx: root.landscape && !root.rhd ? root.railT : 0
     readonly property real cw: root.landscape ? root.uiW - root.railT : root.uiW
-    readonly property real ch: root.landscape ? root.uiH : root.uiH - root.railT
+    readonly property real ch: (root.landscape ? root.uiH : root.uiH - root.railT) - root.cy
+    // Its top: under the call bar (CallBar.qml) while that is there. A call
+    // does not take the screen from the map: the bar docks along the top of
+    // the content box, which gets that much lower. On the Phone pane, which
+    // shows the call itself, there is no bar.
+    readonly property bool inCall: !!root.phoneSrc && root.phoneSrc.hasCall === true
+    readonly property bool callBarShown: root.inCall && root.activeApp !== "phone"
+    readonly property real callBarH: Theme.itemSizeMedium
+    property real cy: root.callBarShown ? root.callBarH : 0
+    Behavior on cy { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
 
     // which rail item is active: "maps"/"media" show the dashboard, "apps" the
     // app launcher, "phone" the phone screen, "settings" the car settings.
@@ -112,19 +121,27 @@ Rectangle {
     // strip above the rail (portrait); a slimmer bar under a full-screen map.
     readonly property real medColW: Math.round(Math.max(Theme.itemSizeHuge * 2,
                                                         Math.min(root.cw * 0.3, Theme.itemSizeHuge * 2.8)))
+    // A strip too narrow for the title beside the buttons (an upright screen)
+    // is higher: there the buttons go under the title (NowPlaying.stacked).
+    readonly property bool stripStacked: !root.landscape && root.cw < Theme.itemSizeHuge * 4.5
     readonly property real stripH: Theme.itemSizeExtraLarge + Theme.paddingLarge
+                                   + (root.stripStacked ? Theme.itemSizeSmall - Theme.paddingLarge : 0)
     readonly property real minibarH: Theme.itemSizeLarge
     readonly property bool medColumn: root.landscape && !root.mapExpanded
     readonly property real medW: root.medColumn ? root.medColW : root.cw
-    readonly property real medH: root.medColumn ? root.ch : (root.mapExpanded ? root.minibarH : root.stripH)
+    // (A call's bar takes the place of the bar under a full-screen map on a
+    // landscape screen: there is no height for both and the driving cards.)
+    readonly property real medH: root.medColumn ? root.ch
+                                 : !root.mapExpanded ? root.stripH
+                                 : (root.callBarShown && root.landscape ? 0 : root.minibarH)
     readonly property real medX: root.medColumn && !root.rhd ? root.cx + root.cw - root.medW : root.cx
-    readonly property real medY: root.ch - root.medH
+    readonly property real medY: root.cy + root.ch - root.medH
 
     // The part of the map no panel covers. Map overlays (turn card, buttons,
     // trip card) are laid out inside it and the car is kept at its centre.
     readonly property real freeX: root.medColumn && root.rhd ? root.cx + root.medW : root.cx
     readonly property real freeW: root.medColumn ? root.cw - root.medW : root.cw
-    readonly property real freeY: 0
+    readonly property real freeY: root.cy
     readonly property real freeH: root.medColumn ? root.ch : root.ch - root.medH
 
     // --- theme ---
@@ -187,6 +204,22 @@ Rectangle {
     property bool showQueue: false   // the play-queue / track-list pane
     readonly property var navMap: (realMap.status === Loader.Ready && realMap.item) ? realMap.item : null
     readonly property bool navigating: navMap ? navMap.navigating : false
+
+    // A small landscape screen: beside now playing the map is too narrow for
+    // the turn, the trip and the speed. So while a route is driven the map
+    // has the screen (now playing as the bar under it): a route that starts
+    // expands it, and when now playing is opened it goes back to the bar by
+    // itself, a while after the last touch. MapChrome shows a shorter trip
+    // card meanwhile.
+    readonly property bool narrowSplit: root.landscape && root.cw - root.medColW < Theme.itemSizeHuge * 3.7
+    onNavigatingChanged: if (root.navigating && root.narrowSplit && root.onDash) root.mapExpanded = true
+    Timer {
+        id: backToMap
+        interval: 20000
+        running: root.navigating && root.narrowSplit && root.onDash && !root.mapExpanded
+                 && !root.searching && !root.showQueue
+        onTriggered: root.openApp("maps")
+    }
 
     function openApp(key) {
         root.searching = false; root.showQueue = false
@@ -338,11 +371,6 @@ Rectangle {
     Binding { target: realMap.item; property: "creditVMargin"; when: realMap.status === Loader.Ready
               value: Math.round(root.height - (root.freeY + root.freeH - Theme.paddingSmall) * root.carScale) }
 
-    // Bring the phone pane forward when a call starts or arrives.
-    Connections {
-        target: root.phoneSrc
-        onCallChanged: if (root.phoneSrc && root.phoneSrc.hasCall) root.openApp("phone")
-    }
     // Games for a parked car: DoomGame pauses whenever its pane isn't showing.
     onActiveAppChanged: if (root.gamesSrc) root.gamesSrc.setShown(root.activeApp === "games")
 
@@ -414,41 +442,55 @@ Rectangle {
         // The panes are built the first time they are opened and then kept.
         PaneLoader {
             shown: root.activeApp === "apps"
-            x: root.cx; width: root.cw; height: root.ch
+            x: root.cx; y: root.cy; width: root.cw; height: root.ch
             sourceComponent: Component { AppsPane { car: root } }
         }
         PaneLoader {
             shown: root.activeApp === "settings"
-            x: root.cx; width: root.cw; height: root.ch
+            x: root.cx; y: root.cy; width: root.cw; height: root.ch
             sourceComponent: Component { SettingsPane { car: root } }
         }
         PaneLoader {
             shown: root.activeApp === "phone"
-            x: root.cx; width: root.cw; height: root.ch
+            x: root.cx; y: root.cy; width: root.cw; height: root.ch
             sourceComponent: Component { PhonePane { car: root } }
         }
         // Games for a parked car (GameScreen.qml). Unloaded when left.
         Loader {
             active: root.activeApp === "games" && root.cw > 0 && root.ch > 0
             visible: active
-            x: root.cx; width: root.cw; height: root.ch
+            x: root.cx; y: root.cy; width: root.cw; height: root.ch
             sourceComponent: Component { GameScreen { car: root } }
             onStatusChanged: if (status === Loader.Error) root.mlog("games pane failed to load")
         }
         PaneLoader {
             shown: root.searching
-            x: root.cx; width: root.cw; height: root.ch
+            x: root.cx; y: root.cy; width: root.cw; height: root.ch
             sourceComponent: Component { SearchPane { car: root } }
         }
         PaneLoader {
             shown: root.showQueue
-            x: root.cx; width: root.cw; height: root.ch
+            x: root.cx; y: root.cy; width: root.cw; height: root.ch
             sourceComponent: Component { QueuePane { car: root } }
+        }
+
+        CallBar {
+            car: root
+            visible: root.cy > 0
+            x: root.cx; y: root.cy - root.callBarH; width: root.cw; height: root.callBarH
         }
 
         CarRail {
             car: root
             x: root.railX; y: root.railY; width: root.railW; height: root.railH
+        }
+
+        // Any touch puts off the way back to the map (narrowSplit); the
+        // touch itself goes on to what is under it.
+        MouseArea {
+            anchors.fill: parent
+            enabled: backToMap.running
+            onPressed: { backToMap.restart(); mouse.accepted = false }
         }
     }
 }

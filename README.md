@@ -147,6 +147,9 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
 - **Dialer** — contacts (with search), recent calls with caller names, and a
   keypad, using the Sailfish `voicecall` daemon; call audio rides the car's
   Bluetooth hands-free. Calls can show in the car's Android Auto call screen.
+  A call that comes in while the map is showing docks as a bar along the top
+  (answer, decline, mute, hang up) and leaves the map and the next turn on
+  screen.
 - **Ambient lights** *(experimental)* — Bluetooth LED kits of the "LED LAMP"
   family (LEDCAR-/LEDBLE-), controlled from the car's Settings screen.
 

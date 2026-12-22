@@ -3,7 +3,7 @@ Summary:    Android Auto projection for Sailfish OS
 Version:    1.0.0
 # A release candidate: sorts before the final 1.0.0-1 (rpm puts a release that
 # starts with a letter below one that starts with a number).
-Release:    rc1
+Release:    rc2
 # carfish-doom (thirdparty/doom, id Software's DOOM source release) is GPLv2.
 License:    GPLv3 and GPLv2
 URL:        https://example.org/carfish

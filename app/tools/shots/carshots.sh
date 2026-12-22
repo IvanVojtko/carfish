@@ -32,7 +32,7 @@ SSH_KEY=${SSH_KEY:-$HOME/SailfishOS/vmshare/ssh/private_keys/sdk}
 OUT=${OUT:-$PWD/carfish-shots}
 SIZES=${SIZES:-wide hd small ford fordlow tall fullhd}
 LOOKS=${LOOKS:-night day}
-ALL=drive,nav,roundabout,speeding,panned,overview,preview,pin,map,split,nomedia,search,search-typing,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-incoming,call-active,call-keypad,settings,apps,games
+ALL=drive,nav,roundabout,speeding,panned,overview,preview,pin,map,split,nomedia,search,search-typing,search-results,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-banner,call-bar,call-incoming,call-active,call-keypad,settings,apps,games
 PLAN=${1:-$ALL}
 
 # WxH, or WxH@DPI with the density a head unit reported for that mode (the UI
@@ -68,6 +68,10 @@ trap 'rm -rf "$STAGE"' EXIT
 cp "$CARQML"/*.qml "$CARQML"/*.png "$HERE/CarShots.qml" "$HERE/drive.nmea" "$HERE/cover.png" "$STAGE/"
 mkdir -p "$OUT"
 COUNT=$(echo "$PLAN" | tr ',' '\n' | wc -l)
+# How long one run may take: each state its seconds, the tap test its own
+# (it waits out the 20 s a small screen takes to go back to the map).
+BUDGET=$((COUNT * 14 + 40))
+case ",$PLAN," in *,taps,*) BUDGET=$((BUDGET + 80)) ;; esac
 
 for name in $SIZES; do
     mode=$(size_of "$name")
@@ -87,12 +91,12 @@ for name in $SIZES; do
              /usr/bin/carfish --headless --preview --preview-size $size $dpi --car-qml ~/carfish-uishots/CarShots.qml >/dev/null 2>&1 &
              pid=\$!
              i=0
-             while [ \$i -lt $((COUNT * 14 + 40)) ]; do
+             while [ \$i -lt $BUDGET ]; do
                  sleep 1; i=\$((i + 1))
                  grep -q 'shots: DONE\|shots: FAILED\|preview failed' ~/carfish.log && break
              done
              sleep 1; kill \$pid
-             grep 'shots: FAILED\|preview failed\|shots: unknown' ~/carfish.log || true"
+             grep 'shots: FAILED\|preview failed\|shots: unknown\|shots: tap FAIL\|shots: taps:' ~/carfish.log || true"
         scp -q $OPTS -P "$SSH_PORT" "$SSH_HOST:carfish-shots/$tag-*.png" "$OUT/" || echo "no stills for $tag"
         echo "$tag ($mode): $(ls "$OUT" | grep -c "^$tag-") stills"
     done

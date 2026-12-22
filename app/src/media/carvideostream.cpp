@@ -63,9 +63,15 @@ bool CarVideoStream::start(const carfish::VideoFormat &format, QString *error)
                          format.contentInsets, format.density)
             || !m_encoder->start(format.size, format.fps, format.bitrateKbps, error))
         return false;
-    // No frame is drawn while the encoder is still at the last one.
-    VideoSource *encoder = m_encoder;
-    m_screen->setConsumerBusy([encoder] { return encoder->busy(); });
+    // No frame is drawn while the encoder is still at the last one, nor
+    // while the car has no room for one: a frame made then would only wait
+    // (or be dropped, and the car would wait for a key frame). A hardware
+    // encoder still to show its first picture (a key frame) gets frames all
+    // the same: it gives nothing without them.
+    m_carBusy = false;
+    m_screen->setConsumerBusy([this] {
+        return m_encoder->busy() || (m_carBusy && !m_encoder->hardwarePending());
+    });
     m_gating = true;
     if (m_encoder->hardwarePending())
         m_proving.start();
@@ -101,6 +107,14 @@ void CarVideoStream::requestKeyFrame()
     // until that one is out.
     if (m_encoder->hardwarePending() && !m_proving.isActive())
         m_proving.start();
+}
+
+void CarVideoStream::setHeadUnitBusy(bool busy)
+{
+    m_carBusy = busy;
+    // The frame held back meanwhile is drawn now, with what has changed.
+    if (!busy && m_gating && m_screen)
+        m_screen->consumerReady();
 }
 
 void CarVideoStream::updateLayout(const carfish::VideoFormat &format)

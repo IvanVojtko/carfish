@@ -14,7 +14,10 @@ Item {
 
     readonly property var rows: [ "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" ]
     readonly property real gapX: Theme.paddingSmall
-    readonly property real rowH: Math.floor((height - Theme.paddingMedium * 2) / (rows.length + 1))
+    // (given more height than it needs, the keys stay a key's size and sit
+    // in the middle of it)
+    readonly property real rowH: Math.min(Math.round(Theme.itemSizeSmall * 1.2),
+                                          Math.floor((height - Theme.paddingMedium * 2) / (rows.length + 1)))
     readonly property real keyW: Math.floor((width - Theme.paddingLarge * 2 - gapX * 9) / 10)
 
     // A darker band, like the keyboard's own background on the phone.
@@ -62,7 +65,7 @@ Item {
     }
 
     Column {
-        x: Theme.paddingLarge; y: Theme.paddingMedium
+        x: Theme.paddingLarge; y: Math.round((kb.height - kb.rowH * (kb.rows.length + 1)) / 2)
         width: parent.width - Theme.paddingLarge * 2
         Repeater {
             model: kb.rows

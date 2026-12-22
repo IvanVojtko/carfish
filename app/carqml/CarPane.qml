@@ -40,7 +40,10 @@ Item {
     }
     Item {
         id: body
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        // (not anchored to the bottom as well: with the y below that held
+        // only while the pane never changed its height, and a call's bar
+        // changes it)
+        width: parent.width
         y: pane.headerVisible ? header.height : 0
         height: parent.height - y
     }

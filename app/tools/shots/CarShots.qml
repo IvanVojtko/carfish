@@ -303,6 +303,19 @@ Item {
           ok: function() { return phonePane().tab === "contacts" } },
         { name: "rail: maps", act: function() { if (main.navigating) scene.map.clearRoute(); tapItem("rail-maps") },
           ok: function() { return main.activeApp === "maps" && main.mapExpanded } },
+        // a call rings over the map: the bar, not the Phone pane
+        { name: "call: rings over the map", act: function() { phoneBook.ring("040 555 0123", "Aino Virtanen", true) },
+          ok: function() { return main.activeApp === "maps" && !!scene.find(main, "callAnswer") } },
+        { name: "call bar: answer", act: function() { tapItem("callAnswer") },
+          ok: function() { return phoneBook.connected && !!scene.find(main, "callMute") } },
+        { name: "call bar: mute", act: function() { tapItem("callMute") },
+          ok: function() { return phoneBook.muted } },
+        { name: "call bar: opens the phone", act: function() { tapItem("callOpen", 0.2) },
+          ok: function() { return main.activeApp === "phone" && !scene.find(main, "callBar") } },
+        { name: "call: back on the map", act: function() { tapItem("rail-maps") },
+          ok: function() { return main.activeApp === "maps" && !!scene.find(main, "callHangup") } },
+        { name: "call bar: hang up", act: function() { tapItem("callHangup") },
+          ok: function() { return !phoneBook.hasCall && !scene.find(main, "callBar") } },
         // the map under a finger: drag, back to the car, long press, routes
         { name: "map: drag", ticks: 2, act: function() {
               var a = mapPoint(0.6, 0.5), b = mapPoint(0.4, 0.62)
@@ -325,11 +338,22 @@ Item {
           ok: function() { return scene.map.previewing && !scene.map.previewAuto } },
         { name: "preview: start", ticks: 2, act: function() { tapItem("previewStart") },
           ok: function() { return main.navigating && !scene.map.previewing && !scene.map.panned } },
+        // now playing during a route: on a small screen the map comes back
+        // by itself (20 s after the last touch), elsewhere the split stays
+        { name: "route: now playing", act: function() { tapItem("rail-media") },
+          ok: function() { return !main.mapExpanded } },
+        { name: "route: pause there", act: function() { player.playing = true; tapItem("playPause") },
+          ok: function() { return player.playing === false } },
+        { name: "route: back to the map by itself", ticks: 26, act: function() {},
+          ok: function() { return main.narrowSplit ? (main.mapExpanded && main.activeApp === "maps")
+                                                   : !main.mapExpanded } },
+        { name: "route: the map again", act: function() { tapItem("rail-maps") },
+          ok: function() { return main.mapExpanded } },
         { name: "route: overview", act: function() { tapItem("overview") },
           ok: function() { return scene.map.panned && scene.map._flatView } },
         { name: "route: back to the car", act: function() { tapItem("recenter") },
           ok: function() { return !scene.map.panned && !scene.map._flatView } },
-        { name: "route: end", act: function() { scene.map.clearRoute() },
+        { name: "route: end", act: function() { tapItem("trip-clear") },
           ok: function() { return !main.navigating } },
         // the place under the finger stays under it: north-up, then turned and tilted
         { name: "drag: north-up, on the spot", act: function() { scene.dragCheck() },
@@ -355,6 +379,13 @@ Item {
           ok: function() { return !!scene.find(main, "key-k") && scene.find(main, "key-k").visible } },
         { name: "key: k", act: function() { tapItem("key-k") },
           ok: function() { return main.searchText === "k" } },
+        // the Search key puts the keyboard away for the list (it stays where
+        // it sits beside the list); the query line brings it back
+        { name: "key: search", act: function() { tapItem("key-action") },
+          ok: function() { var sp = scene.find(main, "SearchPane")
+                           return sp.beside ? !!scene.find(main, "key-k") : !scene.find(main, "key-k") } },
+        { name: "query line again", act: function() { tapItem("searchQuery", 0.3) },
+          ok: function() { return !!scene.find(main, "key-k") } },
         { name: "key: backspace", act: function() { tapItem("key-backspace") },
           ok: function() { return main.searchText === "" } },
         { name: "cancel", act: function() { tapItem("searchCancel") },
@@ -447,7 +478,7 @@ Item {
 
     function wantsRoute(st) {
         return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" || st === "roundabout"
-               || st === "panned" || st === "overview"
+               || st === "panned" || st === "overview" || st === "call-banner" || st === "call-bar"
     }
 
     function startRoute() {
@@ -485,7 +516,7 @@ Item {
         else if (st === "split") { if (main.navigating) scene.map.clearRoute(); main.openApp("media") }
         else if (st === "nomedia") { if (main.navigating) scene.map.clearRoute(); main.mediaSrc = noPlayer; main.openApp("media") }
         else if (st === "search") { main.openApp("maps"); main.openSearch() }
-        else if (st === "search-typing") {
+        else if (st === "search-typing" || st === "search-results") {
             main.openApp("maps"); main.openSearch()
             main.searchText = "kamp"; scene.map.search("kamp")
         }
@@ -497,10 +528,17 @@ Item {
         else if (st === "phone") main.openApp("phone")
         else if (st === "phone-contacts" || st === "phone-contacts-search" || st === "phone-keypad")
             main.openApp("phone")
-        else if (st === "call-incoming") phoneBook.ring("040 555 0123", "Aino Virtanen", true)
+        else if (st === "call-incoming") { main.openApp("phone"); phoneBook.ring("040 555 0123", "Aino Virtanen", true) }
         else if (st === "call-active" || st === "call-keypad") {
+            main.openApp("phone")
             phoneBook.ring("040 555 0123", "Aino Virtanen", true)
             phoneBook.answer(); phoneBook.callDuration = 83; phoneBook.callChanged()
+        }
+        // a call while the map is on screen: the bar along the top
+        else if (st === "call-banner" || st === "call-bar") {
+            main.openApp("maps"); startRoute()
+            phoneBook.ring("040 555 0123", "Aino Virtanen", true)
+            if (st === "call-bar") { phoneBook.answer(); phoneBook.callDuration = 83; phoneBook.callChanged() }
         }
         else log("unknown state " + st)
     }
@@ -549,14 +587,22 @@ Item {
         } else if (st === "map" || st === "split" || st === "nomedia") {
             // no posted limit known: the chip holds the speed alone
             scene.map.speedLimit = -1
-        } else if (st === "drive" || st === "nav-plain") {
+        } else if (st === "drive" || st === "nav-plain" || st === "call-banner" || st === "call-bar") {
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
+            // (a small screen gave the map the whole screen when the route
+            // started: now playing as the driver would open it then)
+            if (st === "drive") main.openApp("media")
         } else if (st === "panned") {
             // the map dragged away from the car: the button to go back shows
             var a = scene.mapPoint(0.5, 0.5), b = scene.mapPoint(0.32, 0.66)
             scene.map.panBy(a.x, a.y, b.x, b.y)
         } else if (st === "overview") {
             scene.map.showOverview()
+        }
+        if (st === "search-results") {
+            // the keyboard put away, as the Search key does
+            var sp = scene.find(main, "SearchPane")
+            if (sp) sp.kbHidden = true
         }
         pane = scene.find(main, "PhonePane")
         if (pane) {

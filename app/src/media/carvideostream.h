@@ -26,6 +26,7 @@ public:
     void stop() override;
     void requestKeyFrame() override;
     void updateLayout(const carfish::VideoFormat &format) override;
+    void setHeadUnitBusy(bool busy) override;
 
 signals:
     // The hardware encoder is about to be started (with every start of the
@@ -41,5 +42,6 @@ private:
     QUrl m_carQml;
     VideoSource *m_encoder;
     bool m_gating = false; // the car screen asks m_encoder whether it is busy
+    bool m_carBusy = false; // the car holds all the frames it takes: draw none
     QTimer m_proving;      // frames for a hardware encoder that has yet to show one
 };

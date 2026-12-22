@@ -20,6 +20,9 @@ CarPane {
     readonly property real rowH: Theme.itemSizeMedium
     // Room for the keypad beside the number, else they stack.
     readonly property bool wide: width > Theme.itemSizeHuge * 4.4
+    // Wide and low (a dashboard strip): the contact search's keyboard keeps
+    // to the driver's side and the list has the rest (as in SearchPane).
+    readonly property bool besideKb: width >= Theme.itemSizeHuge * 7 && height < Theme.itemSizeSmall * 10
 
     function fmtDur(s) {
         var m = Math.floor(s / 60), sec = s % 60
@@ -114,8 +117,11 @@ CarPane {
     SilicaListView {
         id: phoneList
         visible: pane.tab !== "keypad" && !pane.inCall
-        anchors { left: parent.left; right: parent.right; top: contactSearch.bottom
-                  bottom: contactKeys.visible ? contactKeys.top : parent.bottom }
+        readonly property bool kbBeside: contactKeys.visible && pane.besideKb
+        x: kbBeside && !pane.car.rhd ? contactKeys.width : 0
+        width: parent.width - (kbBeside ? contactKeys.width : 0)
+        anchors { top: contactSearch.bottom
+                  bottom: contactKeys.visible && !pane.besideKb ? contactKeys.top : parent.bottom }
         clip: true
         model: !pane.ph ? [] : (pane.tab === "recents" ? pane.ph.recents : pane.ph.contacts)
 
@@ -171,6 +177,7 @@ CarPane {
     }
     InfoLabel {
         visible: phoneList.visible && phoneList.count === 0
+        x: phoneList.x + Theme.horizontalPageMargin; width: phoneList.width - Theme.horizontalPageMargin * 2
         y: phoneList.y + Math.round((phoneList.height - height) / 2)
         text: pane.tab === "recents" ? "No recent calls" : "No contacts"
     }
@@ -178,8 +185,11 @@ CarPane {
         id: contactKeys
         car: pane.car
         visible: pane.tab === "contacts" && pane.contactKb && !pane.inCall
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: Math.round(Math.min(parent.height * 0.56, Theme.itemSizeSmall * 4.4))
+        x: pane.besideKb && pane.car.rhd ? parent.width - width : 0
+        width: pane.besideKb ? Math.min(Math.round(parent.width * 0.56), Theme.itemSizeSmall * 10) : parent.width
+        height: pane.besideKb ? parent.height - contactSearch.height
+                              : Math.round(Math.min(parent.height * 0.56, Theme.itemSizeSmall * 4.4))
+        y: parent.height - height
         actionText: "Done"
         onTyped: pane.setQuery(pane.contactQuery + ch)
         onBackspace: pane.setQuery(pane.contactQuery.slice(0, -1))
