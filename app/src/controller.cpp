@@ -733,6 +733,63 @@ void Controller::setMirrorLinkProfile(const QString &name)
     emit mirrorLinkProfileChanged();
 }
 
+bool Controller::mirrorLinkClaimCertified() const
+{
+    return m_settings.value(QStringLiteral("mirrorLink/claimCertified"), false).toBool();
+}
+
+void Controller::setMirrorLinkClaimCertified(bool on)
+{
+    if (on == mirrorLinkClaimCertified())
+        return;
+    m_settings.setValue(QStringLiteral("mirrorLink/claimCertified"), on);
+    m_settings.sync();
+    emit mirrorLinkClaimCertifiedChanged();
+}
+
+QString Controller::mirrorLinkCertPath() const
+{
+    return m_settings.value(QStringLiteral("mirrorLink/certPath")).toString();
+}
+
+void Controller::setMirrorLinkCertPath(const QString &path)
+{
+    const QString p = path.trimmed();
+    if (p == mirrorLinkCertPath())
+        return;
+    m_settings.setValue(QStringLiteral("mirrorLink/certPath"), p);
+    m_settings.sync();
+    emit mirrorLinkCertPathChanged();
+}
+
+// The certificate file as the car will get it, or why it cannot be read.
+static QByteArray readMirrorLinkCert(const QString &path, QString *problem)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        *problem = QObject::tr("cannot read %1").arg(path);
+        return QByteArray();
+    }
+    const QByteArray data = f.read(64 * 1024 + 1).trimmed();
+    if (data.size() > 64 * 1024)
+        *problem = QObject::tr("%1 is larger than 64 KiB: not a certificate").arg(path);
+    else if (data.isEmpty())
+        *problem = QObject::tr("%1 is empty").arg(path);
+    return problem->isEmpty() ? data : QByteArray();
+}
+
+QString Controller::mirrorLinkCertStatus() const
+{
+    const QString path = mirrorLinkCertPath();
+    if (path.isEmpty())
+        return QString();
+    QString problem;
+    const QByteArray data = readMirrorLinkCert(path, &problem);
+    if (!problem.isEmpty())
+        return tr("Problem: %1.").arg(problem);
+    return tr("Ready: %n bytes, sent as they are when the car asks for the certificate.", "", data.size());
+}
+
 QString Controller::mirrorLinkUuid()
 {
     QString uuid = m_settings.value(QStringLiteral("mirrorLink/uuid")).toString();
@@ -1698,6 +1755,19 @@ void Controller::startMirrorLinkSession(const QString &interface, const QString 
     for (const carfish::mirrorlink::Profile &p : carfish::mirrorlink::Profile::all())
         if (p.name == profile)
             cfg.profile = p;
+    // Report the phone's applications as certified so the car shows the
+    // picture while driving; off unless switched on on the main page (see
+    // carfish-lib's docs/security.md for what it does and does not do).
+    cfg.claimCertified = mirrorLinkClaimCertified();
+    // The operator's own certificate, for a bench unit set up to trust it.
+    if (!mirrorLinkCertPath().isEmpty()) {
+        QString problem;
+        cfg.appCertificate = readMirrorLinkCert(mirrorLinkCertPath(), &problem);
+        appendLog(problem.isEmpty()
+                  ? tr("MirrorLink: application certificate from %1 (%2 bytes)")
+                        .arg(mirrorLinkCertPath()).arg(cfg.appCertificate.size())
+                  : tr("MirrorLink: no application certificate sent: %1").arg(problem));
+    }
     // The car's keyboard layout and language follow the phone's.
     const QStringList locale = QLocale::system().name().split(QLatin1Char('_'));
     if (locale.size() == 2 && locale.at(0).size() == 2 && locale.at(1).size() == 2) {
