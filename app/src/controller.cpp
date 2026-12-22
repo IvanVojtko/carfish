@@ -186,10 +186,16 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         if (m_screen->trafficEnabled() != trafficEnabled())
             setTrafficEnabled(m_screen->trafficEnabled());
     });
+    m_screen->setTrafficSlowOnly(m_settings.value(QStringLiteral("trafficSlowOnly"), false).toBool());
+    connect(m_screen, &CarScreen::trafficSlowOnlyChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("trafficSlowOnly"), m_screen->trafficSlowOnly());
+        m_settings.sync();
+    });
     m_screen->setMapHeadingUp(mapHeadingUp());
     m_screen->setMapTilt(mapTilt());
     syncMapServers();
-    // Car Settings screen: day/night theme and driving side, saved as changed.
+    // Car Settings screen: day/night theme, driving side and where the menu
+    // bar docks, saved as changed.
     m_screen->setThemeMode(m_settings.value(QStringLiteral("themeMode"), QStringLiteral("auto")).toString());
     m_screen->setRightHandDrive(m_settings.value(QStringLiteral("rightHandDrive"), false).toBool());
     connect(m_screen, &CarScreen::themeModeChanged, this, [this] {
@@ -198,6 +204,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     });
     connect(m_screen, &CarScreen::rightHandDriveChanged, this, [this] {
         m_settings.setValue(QStringLiteral("rightHandDrive"), m_screen->rightHandDrive());
+        m_settings.sync();
+    });
+    m_screen->setRailSide(m_settings.value(QStringLiteral("railSide"), QStringLiteral("auto")).toString());
+    connect(m_screen, &CarScreen::railSideChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("railSide"), m_screen->railSide());
         m_settings.sync();
     });
     m_screen->setUiScale(m_settings.value(QStringLiteral("uiScale"), 100).toInt());

@@ -424,8 +424,16 @@ Item {
         readonly property var lanes: chrome.map ? chrome.map.nextLanes : []
         // Worth showing only when it tells the driver something: two or
         // more lanes, not all of them right for this maneuver.
+        // And only with room for it: on a low map (a small screen with the
+        // menu bar along the top and a call's bar under it) the row gives
+        // way rather than slide under the notes above the trip card.
+        readonly property real notesTop: fasterCard.visible ? fasterCard.y
+                                         : lowBattCard.visible ? lowBattCard.y
+                                         : stopCard.visible ? stopCard.y
+                                         : tripCard.visible ? tripCard.y : chrome.height
+        readonly property bool laneRoom: notesTop - Theme.paddingMedium >= y + baseH + Theme.itemSizeExtraSmall
         readonly property bool showLanes: {
-            if (!lanes || lanes.length < 2) return false
+            if (!laneRoom || !lanes || lanes.length < 2) return false
             for (var i = 0; i < lanes.length; i++) {
                 var on = false
                 for (var j = 0; j < lanes[i].length; j++) if (lanes[i][j].hl) on = true

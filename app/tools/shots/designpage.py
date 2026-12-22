@@ -36,6 +36,8 @@ TITLES = {
     "preview": "Routes to a destination, before starting",
     "pin": "A place picked by a long press",
     "map": "Full map, no route",
+    "traffic": "Live traffic: every road coloured",
+    "traffic-slow": "Live traffic: only slow traffic",
     "split": "Map and music, no route",
     "nomedia": "No music player open",
     "search": "Destination search: saved places",
@@ -52,6 +54,8 @@ TITLES = {
     "call-active": "In a call",
     "call-keypad": "In a call, keypad open",
     "settings": "Settings",
+    "settings-menubar": "Settings: where the menu bar docks",
+    "settings-traffic": "Settings: only slow traffic",
     "apps": "Apps",
     "games": "Entertainment (car not parked)",
 }
@@ -162,7 +166,8 @@ rules it follows, and every state as it renders. Carfish is the phone side of An
 its car screen is made of Sailfish Silica components and wears the phone's ambience.</p>
 <nav><a href="#principles">Principles</a><a href="#anatomy">Anatomy</a><a href="#colour">Colour</a>
 <a href="#size">Size</a><a href="#parts">Parts</a><a href="#screens">Screens</a><a href="#day">Day</a>
-<a href="#sizes">Screen sizes</a><a href="#rhd">Right-hand drive</a><a href="#rules">Rules for new screens</a>
+<a href="#sizes">Screen sizes</a><a href="#rhd">Right-hand drive</a><a href="#menubar">Menu bar position</a>
+<a href="#rules">Rules for new screens</a>
 <a href="#stills">Making the stills</a></nav>""")
     add(p.grid(["wide-night-drive"], "g1", {"wide-night-drive": "Map and music while navigating, 1920 × 720, night."}))
     add("""<div class="note">Every picture here is a frame from the real build, rendered by
@@ -196,13 +201,15 @@ passenger.</li>
     add("""<table>
 <tr><th style="width:22%">Part</th><th>What it is</th></tr>
 <tr><td>Navigation rail</td><td>A docked panel at the driver's edge (along the bottom on a screen taller
-than wide), one <code>Theme.itemSizeMedium</code> thick. The time, then Maps, Music, Phone and Entertainment;
+than wide, or on the edge picked in Settings: see <a href="#menubar">Menu bar position</a>), one
+<code>Theme.itemSizeMedium</code> thick. The time, then Maps, Music, Phone and Entertainment;
 Apps and Settings at the far end. The open app has its icon in the highlight colour, a wash that fades
 away from the screen edge, and a bar at the edge.</td></tr>
 <tr><td>Map buttons</td><td>Round glass buttons in a column beside the rail: live traffic (when a key is set),
 the compass (north-up, heading-up, 3D), search. Zoom is a glass pill at the bottom of the column.</td></tr>
 <tr><td>Turn card</td><td>Glass, top, beside the buttons. The arrow and the distance in the highlight colour,
-the street to turn onto in the primary colour. Lanes sit above when the route knows them: the lanes to
+the street to turn onto in the primary colour. Lanes sit above when the route knows them (and the map is high enough for them over the
+notes): the lanes to
 take in the highlight colour, the rest faint. A roundabout is drawn as one, with its exit number.</td></tr>
 <tr><td>Trip card</td><td>Glass, bottom. The time left, large, in the highlight colour (amber from three
 minutes of traffic delay, red from ten); then distance, arrival time and the battery at arrival; then
@@ -212,8 +219,8 @@ chip; beside now playing on a small screen it is the two lines alone.</td></tr>
 until the offer ends), a charging stop, a low battery at arrival (red).</td></tr>
 <tr><td>Speed chip</td><td>Glass, far bottom corner: the posted limit as a road sign and the speed beside
 it. The chip turns red above the limit plus the tolerance set in Settings.</td></tr>
-<tr><td>Now playing</td><td>A docked panel: a column at the far side in landscape, a strip above the rail
-in portrait, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
+<tr><td>Now playing</td><td>A docked panel: a column at the far side where the area beside the rail is
+clearly wider than tall, a strip along its bottom where it is not, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
 and a wide play button in the highlight colour. Where a strip is too narrow for the title beside the
 buttons, it is higher and the buttons go under the title.</td></tr>
 <tr><td>Call bar</td><td>A call does not take the screen. A docked bar along the top of everything beside
@@ -329,6 +336,12 @@ draws in an offscreen frame</td></tr>
     add(p.grid(["wide-night-" + s for s in ("drive", "nav", "roundabout", "speeding", "map", "split", "nomedia", "queue")], "g2"))
     add("<h3>The map under a finger, and routes before they are driven</h3>")
     add(p.grid(["wide-night-" + s for s in ("panned", "overview", "pin", "preview")], "g2"))
+    add("""<h3>Live traffic</h3><p>With a TomTom key the map colours the roads by how traffic moves.
+<i>Only slow traffic</i> in Settings leaves the roads that flow plain and colours just the slow ones, amber
+to red (closed roads stay grey): no colour means nothing to worry about.</p>""")
+    add(p.grid(["wide-night-traffic", "wide-night-traffic-slow", "wide-day-traffic", "wide-day-traffic-slow",
+                "wide-night-settings-traffic"], "g2",
+               {"wide-day-traffic": "Every road coloured, day", "wide-day-traffic-slow": "Only slow traffic, day"}))
     add("<h3>Destination search</h3>")
     add("""<p>On this wide, low screen the keyboard sits beside the list. Where it sits under the list
 (the second row: 1280 × 720), the Search key or moving the list puts it away.</p>""")
@@ -362,6 +375,40 @@ controls go to the driver's side, now playing and the speed to the other.</p>"""
     add(p.grid(["wide-rhd-drive", "wide-rhd-nav"], "g2"))
     add(p.grid(["ford-rhd-drive", "ford-rhd-nav", "ford-rhd-settings"], "g4"))
 
+    # --------------------------------------------------------------- menu bar
+    add("""<h2 id="menubar">Menu bar position</h2><p>By itself the rail docks at the driver's edge, or
+along the bottom on a screen taller than wide. Settings can put it on any of the four edges instead,
+apart from the driving side: some cars keep their own controls along one edge of the screen, and some
+screens stand upright. The map buttons stay on the driver's side wherever the rail is; along the top or
+the bottom the rail's own order starts from the driver's side too.</p>
+<p>Everything else is laid out in the area the rail leaves. Where that area is clearly wider than tall
+(more than 1.1 times), now playing is a column at its far side; otherwise it is a strip along its
+bottom. So a rail along the top of a wide screen keeps the column, and a rail at the side of an upright
+screen keeps the strip.</p>""")
+    add(p.grid(["wide-night-settings-menubar", "ford-night-settings-menubar"], "g2",
+               {"wide-night-settings-menubar": "Menu bar in Settings, 1920 × 720",
+                "ford-night-settings-menubar": "The same on an upright panel, 1042 × 1080"}))
+    add("<h3>1920 × 720: top, bottom, right</h3>")
+    add(p.grid(["wide-top-drive", "wide-top-nav", "wide-bottom-drive", "wide-bottom-call-bar",
+                "wide-right-drive", "wide-right-nav"], "g2",
+               {"wide-top-drive": "Along the top", "wide-top-nav": "Along the top, full map",
+                "wide-bottom-drive": "Along the bottom", "wide-bottom-call-bar": "Along the bottom, in a call",
+                "wide-right-drive": "On the right with left-hand drive",
+                "wide-right-nav": "On the right, full map: the map buttons stay on the left"}))
+    add("<h3>1042 × 1080 upright panel: left, right, top</h3>")
+    add(p.grid(["ford-left-drive", "ford-right-drive", "ford-top-drive", "ford-top-call-bar"], "g4",
+               {"ford-left-drive": "On the left", "ford-right-drive": "On the right",
+                "ford-top-drive": "Along the top", "ford-top-call-bar": "Along the top, in a call"}))
+    add("<h3>800 × 480: top</h3><p>The least room: a call's bar under the menu bar leaves a low map, "
+        "and the lane row gives way to the notes.</p>")
+    add(p.grid(["small-top-drive", "small-top-nav", "small-top-call-bar", "small-top-settings"], "g2",
+               {"small-top-drive": "Along the top", "small-top-nav": "Along the top, full map",
+                "small-top-call-bar": "Along the top, in a call", "small-top-settings": "Along the top, Settings"}))
+    add("<h3>720 × 1280 upright screen: left, top</h3>")
+    add(p.grid(["tall-left-drive", "tall-left-nav", "tall-top-drive", "tall-top-call-bar"], "g4",
+               {"tall-left-drive": "On the left", "tall-left-nav": "On the left, full map",
+                "tall-top-drive": "Along the top", "tall-top-call-bar": "Along the top, in a call"}))
+
     # ----------------------------------------------------------------- rules
     add("""<h2 id="rules">Rules for new screens</h2>
 <ol>
@@ -384,6 +431,9 @@ a neighbour.</li>
 <li><b>Over the map: glass, rounded, clear of the corners' occupants.</b> Docked things are flush with the
 edge and have a hairline where they meet the map.</li>
 <li><b>Mirror it.</b> Anything placed by side must follow <code>car.rhd</code>.</li>
+<li><b>Do not assume where the rail is.</b> It may be on any edge: lay a part out in the area beside it
+(<code>car.cx</code>, <code>car.cy</code>, <code>car.cw</code>, <code>car.ch</code>) and ask
+<code>car.wideBox</code>, not the screen's orientation, whether that area is wide.</li>
 <li><b>A pane's size can change while it is open</b> (the call bar takes its top). Lay its content out from
 the pane's width and height; an item pinned by an anchor and a position at once keeps the size it was
 built with.</li>
@@ -398,7 +448,7 @@ phone), runs the installed build in preview mode once per screen size and look, 
 and fetches a PNG of each. The same scene can tap through the UI the way the car's touch screen does and
 reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder of stills into this page.</p>""")
 
-    add('<footer>%d stills%s. Map data © OpenStreetMap contributors.</footer>'
+    add('<footer>%d stills%s. Map data © OpenStreetMap contributors; traffic © TomTom.</footer>'
         % (len(p.used), ("; page generated at commit %s (%s)" % (rev, date)) if rev else ""))
 
     doc = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'

@@ -27,6 +27,7 @@ class PreviewScreen : public QObject
     Q_PROPERTY(bool rightHandDrive READ rightHandDrive WRITE setRightHandDrive NOTIFY rightHandDriveChanged)
     Q_PROPERTY(QString trafficKey READ trafficKey WRITE setTrafficKey NOTIFY trafficKeyChanged)
     Q_PROPERTY(bool trafficEnabled READ trafficEnabled WRITE setTrafficEnabled NOTIFY trafficEnabledChanged)
+    Q_PROPERTY(bool trafficSlowOnly MEMBER m_trafficSlowOnly NOTIFY trafficSlowOnlyChanged)
     Q_PROPERTY(bool mapHeadingUp READ mapHeadingUp WRITE setMapHeadingUp NOTIFY mapHeadingUpChanged)
     // PREVIEW_TILE_URL / PREVIEW_ROUTING_URL: the phone settings' map servers.
     Q_PROPERTY(QString tileUrl READ tileUrl CONSTANT)
@@ -141,6 +142,7 @@ signals:
     void nightModeChanged();
     void trafficKeyChanged();
     void trafficEnabledChanged();
+    void trafficSlowOnlyChanged();
     void mapHeadingUpChanged();
     void themeModeChanged();
     void rightHandDriveChanged();
@@ -153,6 +155,7 @@ private:
     bool m_rhd = false;
     QString m_trafficKey;
     bool m_trafficEnabled = true;
+    bool m_trafficSlowOnly = false;
     bool m_headingUp = false;
     QVariantMap m_places;
     QVariantList m_recent;

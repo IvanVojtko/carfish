@@ -308,6 +308,17 @@ void CarScreen::setRightHandDrive(bool on)
     emit rightHandDriveChanged();
 }
 
+void CarScreen::setRailSide(const QString &side)
+{
+    const QString s = (side == QLatin1String("left") || side == QLatin1String("right")
+                       || side == QLatin1String("top") || side == QLatin1String("bottom"))
+        ? side : QStringLiteral("auto");
+    if (m_railSide == s)
+        return;
+    m_railSide = s;
+    emit railSideChanged();
+}
+
 void CarScreen::setUiScale(int percent)
 {
     percent = qBound(70, percent, 150);
@@ -355,6 +366,14 @@ void CarScreen::setTrafficEnabled(bool on)
         return;
     m_trafficEnabled = on;
     emit trafficEnabledChanged();
+}
+
+void CarScreen::setTrafficSlowOnly(bool on)
+{
+    if (m_trafficSlowOnly == on)
+        return;
+    m_trafficSlowOnly = on;
+    emit trafficSlowOnlyChanged();
 }
 
 void CarScreen::setTileSource(const TileSource &source)

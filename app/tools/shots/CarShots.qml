@@ -174,7 +174,7 @@ Item {
 
     // ------------------------------------------------------------- the walk
     // shots.json: { "tag": "wide-night", "night": true, "rhd": false,
-    //               "settle": 2500, "plan": ["drive", "map", ...] }
+    //               "rail": "auto", "settle": 2500, "plan": ["drive", "map", ...] }
     Component.onCompleted: {
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
@@ -186,6 +186,7 @@ Item {
             scene.uiScale = cfg.uiScale || 100
             main.themeOverride = cfg.night === false ? 0 : 1
             carScreen.rightHandDrive = cfg.rhd === true
+            carScreen.railSide = cfg.rail || "auto"
             settle.interval = cfg.settle || 2500
             boot.start()
         }
@@ -239,9 +240,16 @@ Item {
         if (scene.step >= scene.plan.length) {
             carScreen.uiScale = 100
             carScreen.rightHandDrive = false   // not left mirrored for the next run
+            carScreen.railSide = "auto"
+            carScreen.trafficSlowOnly = false
             log("DONE"); return
         }
-        if (scene.plan[scene.step] === "taps") { scene.tapAt = -1; tapper.start(); return }
+        if (scene.plan[scene.step] === "taps") {
+            // from a clean start: no call left over from a still before
+            if (phoneBook.hasCall) phoneBook.hangup()
+            main.searching = false; main.showQueue = false
+            scene.tapAt = -1; tapper.start(); return
+        }
         scene.apply(scene.plan[scene.step])
         settle.restart()
     }
@@ -277,6 +285,12 @@ Item {
           ok: function() { return carScreen.themeMode === "day" } },
         { name: "switch: automatic", act: function() { tapItem("opt-auto", 0.2) },
           ok: function() { return carScreen.themeMode === "auto" } },
+        // the menu bar moves at once
+        { name: "switch: menu bar on top", act: function() { tapItem("menubar-top", 0.2) },
+          ok: function() { return carScreen.railSide === "top" && main.railSide === "top"
+                                  && scene.find(main, "rail-settings").mapToItem(main, 0, 0).y < 1 } },
+        { name: "menu bar: back to automatic", act: function() { tapItem("menubar-auto", 0.2) },
+          ok: function() { return carScreen.railSide === "auto" } },
         { name: "slider: brightness", act: function() { tapItem("brightness", 0.3, 0.45) },
           ok: function() { return lights.brightness > 5 && lights.brightness < 50 } },
         { name: "slider: size", act: function() { tapItem("uiScale", 0.75, 0.45) },
@@ -285,6 +299,13 @@ Item {
           ok: function() { return carScreen.uiScale === 100 } },
         { name: "slider: speed tolerance", act: function() { tapItem("speedTolerance", 0.5, 0.45) },
           ok: function() { return carScreen.speedTolerance >= 8 && carScreen.speedTolerance <= 12 } },
+        // shown only with a traffic key; any will do for the switch
+        { name: "traffic: the switch comes with a key", act: function() { carScreen.trafficSlowOnly = false; carScreen.trafficKey = "test" },
+          ok: function() { return scene.find(main, "trafficSlowOnly").visible } },
+        { name: "switch: only slow traffic", act: function() { tapItem("trafficSlowOnly", 0.2, 0.4) },
+          ok: function() { return carScreen.trafficSlowOnly === true } },
+        { name: "switch: all traffic again", act: function() { tapItem("trafficSlowOnly", 0.2, 0.4) },
+          ok: function() { var off = carScreen.trafficSlowOnly === false; carScreen.trafficKey = ""; return off } },
         { name: "switch: avoid tolls", act: function() { carScreen.routeAvoid = ""; tapItem("avoid-toll", 0.2, 0.4) },
           ok: function() { return carScreen.routeAvoid === "toll" } },
         { name: "switch: avoid ferries too", act: function() { tapItem("avoid-ferry", 0.2, 0.4) },
@@ -497,10 +518,22 @@ Item {
         if (scene.map.previewing) scene.map.cancelPreview()
         scene.map.clearPin()
         if (scene.map.panned) scene.map.recenter()
+        // Live traffic from saved tiles (carshots.sh, TRAFFIC=): a key only so
+        // that the button and the switch show, never sent anywhere.
+        var traffic = st === "traffic" || st === "traffic-slow" || st === "settings-traffic"
+        scene.map.trafficTiles = traffic ? String(Qt.resolvedUrl(".")).replace(/\/$/, "") : ""
+        carScreen.trafficSlowOnly = st === "traffic-slow" || st === "settings-traffic"
+        carScreen.trafficEnabled = true
+        carScreen.trafficKey = traffic ? "stills" : ""
         if (st === "drive") { main.openApp("media"); startRoute() }
         else if (st === "nav" || st === "speeding" || st === "roundabout") { main.openApp("maps"); startRoute() }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
         else if (st === "map") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
+        else if (st === "traffic" || st === "traffic-slow") {
+            if (main.navigating) scene.map.clearRoute()
+            main.openApp("maps")
+            scene.map.zoom = 15      // the level the saved tiles are for
+        }
         else if (st === "panned" || st === "overview") { main.openApp("maps"); startRoute() }
         else if (st === "preview") {
             if (main.navigating) scene.map.clearRoute()
@@ -523,7 +556,7 @@ Item {
         else if (st === "chargers") { main.openApp("maps"); main.openChargers() }
         else if (st === "queue") { main.openApp("media"); main.showQueue = true }
         else if (st === "apps") main.openApp("apps")
-        else if (st === "settings") main.openApp("settings")
+        else if (st === "settings" || st === "settings-menubar" || st === "settings-traffic") main.openApp("settings")
         else if (st === "games") main.openApp("games")
         else if (st === "phone") main.openApp("phone")
         else if (st === "phone-contacts" || st === "phone-contacts-search" || st === "phone-keypad")
@@ -584,7 +617,8 @@ Item {
             // 47 km/h where 40 is posted, 5 km/h tolerated: over
             scene.map.fasterRoute = null
             scene.map.speedLimit = 40; scene.map.speedLimitInferred = false
-        } else if (st === "map" || st === "split" || st === "nomedia") {
+        } else if (st === "map" || st === "split" || st === "nomedia"
+                   || st === "traffic" || st === "traffic-slow") {
             // no posted limit known: the chip holds the speed alone
             scene.map.speedLimit = -1
         } else if (st === "drive" || st === "nav-plain" || st === "call-banner" || st === "call-bar") {
@@ -599,6 +633,13 @@ Item {
         } else if (st === "overview") {
             scene.map.showOverview()
         }
+        // Settings scrolled to the menu bar's edges or the traffic switch (and
+        // back to the top for the plain still)
+        var sw = scene.find(main, st === "settings-traffic" ? "trafficSlowOnly" : "menubar-auto"), fl = sw ? sw.parent : null
+        while (fl && !(fl.contentY !== undefined && fl.contentItem)) fl = fl.parent
+        if (fl) fl.contentY = st !== "settings-menubar" && st !== "settings-traffic" ? 0
+                              : Math.max(0, Math.min(fl.contentHeight - fl.height,
+                                                     sw.mapToItem(fl.contentItem, 0, 0).y - sw.height))
         if (st === "search-results") {
             // the keyboard put away, as the Search key does
             var sp = scene.find(main, "SearchPane")

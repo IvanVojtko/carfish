@@ -448,9 +448,22 @@ Item {
     // laid over the base map for exactly the area on screen (which follows the car).
     property string trafficKey: (typeof carScreen !== "undefined" && carScreen) ? carScreen.trafficKey : ""
     property bool trafficOn: (typeof carScreen !== "undefined" && carScreen) ? carScreen.trafficEnabled : false
+    // Only the slow roads (car Settings). TomTom has no such style: even
+    // "relative-delay" keeps the nearly free and the yellow ones, which in a
+    // town is most of them. So take "reduced-sensitivity", where a road must be
+    // slow for its class to change colour, and drop what is not orange or red
+    // (see the traffic tiles' shader).
+    property bool trafficSlowOnly: (typeof carScreen !== "undefined" && carScreen) ? carScreen.trafficSlowOnly === true : false
+    // Stills only: a folder of saved traffic tiles to draw instead of asking
+    // TomTom (flow-<style>-<z>-<x>-<y>.png, see tools/shots/carshots.sh).
+    property string trafficTiles: ""
     // big: the tile is drawn in a double-size cell, so ask for 512 pixels.
     function trafficUrl(z, x, y, big) {
-        return "https://api.tomtom.com/traffic/map/4/tile/flow/relative/"
+        if (trafficTiles !== "")
+            return trafficTiles + "/flow-" + (trafficSlowOnly ? "reduced-sensitivity" : "relative")
+                 + "-" + z + "-" + x + "-" + y + ".png"
+        return "https://api.tomtom.com/traffic/map/4/tile/flow/"
+             + (trafficSlowOnly ? "reduced-sensitivity/" : "relative/")
              + z + "/" + x + "/" + y + ".png?key=" + trafficKey + (big ? "&tileSize=512" : "")
     }
 
@@ -2183,15 +2196,44 @@ Item {
     // car. Only requested when a TomTom key is set and the overlay is enabled.
     Repeater {
         model: (tm.trafficOn && tm.trafficKey) ? tileModel : null
-        delegate: Image {
+        delegate: Item {
             x: model.tx * model.size - tm._originX; y: model.ty * model.size - tm._originY
             width: model.size; height: model.size
-            asynchronous: true; cache: true
-            source: tm.trafficUrl(model.tz, model.txw, model.ty, model.size >= 2 * tm.tileSize)
-            opacity: status === Image.Ready ? 1 : 0
-            onStatusChanged: if (status === Image.Error && !tm._trafficErrLogged) {
-                tm._trafficErrLogged = true
-                tm.mlog("traffic tile ERROR (check the TomTom key): " + ("" + source).split("?")[0])
+            Image {
+                id: flowTile
+                anchors.fill: parent
+                visible: !tm.trafficSlowOnly      // else drawn by the shader below
+                asynchronous: true; cache: true
+                source: tm.trafficUrl(model.tz, model.txw, model.ty, model.size >= 2 * tm.tileSize)
+                opacity: status === Image.Ready ? 1 : 0
+                onStatusChanged: if (status === Image.Error && !tm._trafficErrLogged) {
+                    tm._trafficErrLogged = true
+                    tm.mlog("traffic tile ERROR (check the TomTom key): " + ("" + source).split("?")[0])
+                }
+            }
+            // Slow roads only: the colours run from green over yellow (as much
+            // green as red) to red, so a pixel goes when its green is more than
+            // `cut` of its red. Greys (closed roads) stay.
+            Loader {
+                anchors.fill: parent
+                active: tm.trafficSlowOnly && flowTile.status === Image.Ready
+                sourceComponent: ShaderEffect {
+                    property variant source: flowTile
+                    property real cut: 0.78
+                    fragmentShader: "
+                        varying highp vec2 qt_TexCoord0;
+                        uniform sampler2D source;
+                        uniform lowp float qt_Opacity;
+                        uniform mediump float cut;
+                        void main() {
+                            mediump vec4 c = texture2D(source, qt_TexCoord0);
+                            mediump float lo = min(c.r, min(c.g, c.b));
+                            mediump float hi = max(c.r, max(c.g, c.b));
+                            bool grey = hi - lo < 0.16 * c.a;
+                            bool slow = c.g - lo < cut * (c.r - lo);
+                            gl_FragColor = (grey || slow) ? c * qt_Opacity : vec4(0.0);
+                        }"
+                }
             }
         }
     }

@@ -2,8 +2,9 @@ import QtQuick 2.6
 import Sailfish.Silica 1.0
 
 // Car-side settings as Silica switches and sliders. Values live on carScreen
-// (the Controller saves them): driving side mirrors the layout, day / night
-// forces a colour scheme or follows the car's light sensor.
+// (the Controller saves them): driving side mirrors the layout, the menu bar
+// docks at the edge picked here (or by itself), day / night forces a colour
+// scheme or follows the car's light sensor.
 CarPane {
     id: pane
     title: "Settings"
@@ -30,12 +31,19 @@ CarPane {
     function current(key) {
         if (!pane.ok) return ""
         if (key === "side") return carScreen.rightHandDrive ? "rhd" : "lhd"
+        if (key === "rail") return carScreen.railSide !== undefined ? carScreen.railSide : "auto"
         return carScreen.themeMode
     }
     function pick(key, v) {
         if (!pane.ok) return
         if (key === "side") carScreen.rightHandDrive = (v === "rhd")
+        else if (key === "rail") carScreen.railSide = v
         else carScreen.themeMode = v
+    }
+    // What an automatic choice comes to right now.
+    function nowText(key) {
+        if (key === "rail") return pane.car.railSide
+        return pane.car.night ? "night" : "day"
     }
 
     SilicaFlickable {
@@ -56,12 +64,21 @@ CarPane {
                 width: flick.colW
                 Repeater {
                     model: [
-                        { key: "side", title: "Driving side",
+                        { key: "side", title: "Driving side", name: "opt-",
                           opts: [ { v: "lhd", label: "Left-hand drive",
-                                    sub: "The menu and map buttons on the left" },
+                                    sub: "The map buttons on the left" },
                                   { v: "rhd", label: "Right-hand drive",
-                                    sub: "The menu and map buttons on the right" } ] },
-                        { key: "theme", title: "Day / night",
+                                    sub: "The map buttons on the right" } ] },
+                        // Apart from the driving side: a car may keep its own
+                        // controls along one edge, a screen may stand upright.
+                        { key: "rail", title: "Menu bar", name: "menubar-",
+                          opts: [ { v: "auto", label: "Automatic",
+                                    sub: "The driver's side; the bottom on an upright screen" },
+                                  { v: "left", label: "Left", sub: "" },
+                                  { v: "right", label: "Right", sub: "" },
+                                  { v: "top", label: "Top", sub: "" },
+                                  { v: "bottom", label: "Bottom", sub: "" } ] },
+                        { key: "theme", title: "Day / night", name: "opt-",
                           opts: [ { v: "auto", label: "Automatic",
                                     sub: "Follows the car's light sensor" },
                                   { v: "day", label: "Day", sub: "" },
@@ -74,12 +91,12 @@ CarPane {
                         Repeater {
                             model: sec.opts
                             CarSwitch {
-                                objectName: "opt-" + modelData.v
+                                objectName: sec.name + modelData.v
                                 automaticCheck: false
                                 checked: pane.current(sec.key) === modelData.v
                                 text: modelData.label
                                 description: modelData.v === "auto" && checked
-                                             ? modelData.sub + " (now " + (pane.car.night ? "night" : "day") + ")"
+                                             ? modelData.sub + " (now " + pane.nowText(sec.key) + ")"
                                              : modelData.sub
                                 onClicked: pane.pick(sec.key, modelData.v)
                             }
@@ -134,6 +151,19 @@ CarPane {
                     onShownChanged: if (!pressed) follow()
                     Component.onCompleted: follow()
                     onValueChanged: if (!following && pane.ok) carScreen.speedTolerance = Math.round(value)
+                }
+
+                // Only with a TomTom key, like the map's traffic button.
+                SectionHeader { text: "Live traffic"; visible: slowOnly.visible }
+                CarSwitch {
+                    id: slowOnly
+                    objectName: "trafficSlowOnly"
+                    visible: pane.ok && !!carScreen.trafficKey
+                    automaticCheck: false
+                    checked: pane.ok && carScreen.trafficSlowOnly === true
+                    text: "Only slow traffic"
+                    description: "Colours only the roads with slow traffic, in orange and red"
+                    onClicked: carScreen.trafficSlowOnly = !checked
                 }
 
                 SectionHeader { text: "Routes" }
