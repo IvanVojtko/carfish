@@ -35,6 +35,16 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   back 20 seconds after the last touch.
 
 ### Fixes
+- **Video no longer stalls at 2 frames a second on older head units.** A car
+  that takes only 2 unacknowledged frames and is slow to acknowledge a large
+  key frame (seen in a Skoda with a Panasonic MIB Einstieg, over wireless
+  Android Auto) got a key frame and one more frame each second with the
+  hardware encoder, and only key frames, about 6 a second, with the software
+  one. A frame the car has no room for now waits for it instead of being
+  dropped, and the car screen draws no new frame until the car has room.
+  Against a simulated car like that: 14 frames a second with either encoder
+  (that car's own limit), 30 with a fast one. Not yet tried in a car. The
+  log's stats line now shows how long the car takes to acknowledge a frame.
 - A pane of the car screen (search, Phone, Settings, Apps, the play queue)
   keeps its layout when its height changes while it is open.
 
