@@ -4,7 +4,12 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
-## Unreleased
+## 1.0.0-rc2 (2026-12-22)
+
+The second release candidate for 1.0.0: video that stalled at 2 frames a
+second on older head units is fixed, a call no longer takes the car screen
+away from the map, and the search keyboard can be put away. The RPM is
+`carfish-1.0.0-rc2.aarch64.rpm`.
 
 ### Changes
 - **A call no longer takes the car screen.** A call that arrives or starts
@@ -47,6 +52,10 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   log's stats line now shows how long the car takes to acknowledge a frame.
 - A pane of the car screen (search, Phone, Settings, Apps, the play queue)
   keeps its layout when its height changes while it is open.
+
+### For developers
+- `carshots.sh` knows three more states (`call-banner`, `call-bar`,
+  `search-results`) and prints the tap test's results for each screen size.
 
 ## 1.0.0-rc1 (2026-12-21)
 
