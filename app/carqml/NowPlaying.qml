@@ -14,6 +14,12 @@ Item {
     readonly property bool strip: width > height * 1.4
     // The slim bar under a full-screen map has no room for the progress line.
     readonly property bool slim: strip && height < Theme.itemSizeExtraLarge
+    // A strip too narrow for the title beside the buttons (an upright
+    // screen): the title gets the whole width beside the cover and the
+    // buttons go under it. CarMain makes that strip higher (stripStacked).
+    readonly property bool stacked: strip && !slim && !!panel.car && panel.car.stripStacked
+    // Where the title starts: beside the cover (strip) or at the margin.
+    readonly property real infoX: panel.strip ? art.x + art.width + panel.m : panel.m
     readonly property real m: Theme.paddingLarge
     // Real playback position from the MPRIS backend (0..1); 0 when no player
     // or the player reports no track length.
@@ -126,15 +132,17 @@ Item {
         visible: panel.has // nothing to control without a music player
         readonly property real btnH: panel.strip ? Math.min(Theme.itemSizeSmall, panel.height - Theme.paddingMedium * 2)
                                                  : Theme.itemSizeSmall
-        // A narrow strip (an upright screen) leaves the title more room.
-        readonly property bool tight: panel.strip && panel.width < Theme.itemSizeHuge * 4.5
+        // A narrow bar (an upright screen) leaves the title more room.
+        readonly property bool tight: panel.strip && !panel.stacked && panel.width < Theme.itemSizeHuge * 4.5
         readonly property real skipW: tight ? Theme.itemSizeExtraSmall : Theme.itemSizeSmall
         readonly property real pillW: panel.strip ? Theme.itemSizeMedium * (tight ? 1.0 : 1.3)
                                                   : Math.round((panel.width - panel.m * 2) * 0.44)
         width: panel.strip ? pillW + skipW * 2 + Theme.paddingSmall * 2 : panel.width - panel.m * 2
         height: btnH
-        x: panel.strip ? panel.width - width - panel.m : panel.m
-        y: panel.strip ? Math.round((panel.height - height) / 2) : panel.height - height - panel.m
+        x: panel.stacked ? panel.infoX + Math.round((panel.width - panel.infoX - panel.m - width) / 2)
+                         : (panel.strip ? panel.width - width - panel.m : panel.m)
+        y: panel.stacked ? panel.height - height - Theme.paddingMedium
+                         : (panel.strip ? Math.round((panel.height - height) / 2) : panel.height - height - panel.m)
         // strip: previous, play, next; column: play, previous, next
         // (play nearest the map)
         MouseArea {
@@ -251,10 +259,11 @@ Item {
     Column {
         id: info
         visible: panel.has
-        x: panel.strip ? art.x + art.width + panel.m : panel.m
-        width: panel.strip ? controls.x - x - panel.m : panel.width - panel.m * 2
-        y: panel.strip ? Math.round((panel.height - height - (panel.has && !panel.slim ? Theme.paddingLarge : 0)) / 2)
-                       : panel.lineY - height - Theme.paddingSmall
+        x: panel.infoX
+        width: panel.strip && !panel.stacked ? controls.x - x - panel.m : panel.width - x - panel.m
+        y: panel.stacked ? Theme.paddingMedium
+           : panel.strip ? Math.round((panel.height - height - (panel.has && !panel.slim ? Theme.paddingLarge : 0)) / 2)
+                         : panel.lineY - height - Theme.paddingSmall
         Label {
             width: parent.width
             truncationMode: TruncationMode.Fade

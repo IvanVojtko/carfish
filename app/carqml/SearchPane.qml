@@ -7,6 +7,7 @@ import Sailfish.Silica 1.0
 // the Home / Work places (car.pickPlace).
 CarPane {
     id: pane
+    objectName: "SearchPane"
     headerVisible: false
 
     readonly property var map: pane.car ? pane.car.navMap : null
@@ -15,10 +16,26 @@ CarPane {
     // The keyboard stays tucked away while the saved-places list is showing
     // (so the whole list fits); tapping the query line brings it up.
     property bool kbForced: false
+    // Put away again to see the whole list of results: by the Search key or
+    // by moving the list. Tapping the query line brings it back.
+    property bool kbHidden: false
+    // Wide and low (a dashboard strip): the keyboard keeps to the driver's
+    // side, the list has the rest, and both stay up.
+    readonly property bool beside: width >= Theme.itemSizeHuge * 7 && height < Theme.itemSizeSmall * 10
+    readonly property bool mirrored: !!pane.car && pane.car.rhd
     readonly property bool kbShown: !pane.car.chargerMode
-                                    && (kbForced || pane.car.searchText.length > 0 || pane.car.pickPlace !== ""
-                                        || !pane.car.havePlaces)
-    onVisibleChanged: if (!visible) kbForced = false
+                                    && (beside || (!kbHidden && (kbForced || pane.car.searchText.length > 0
+                                                                 || pane.car.pickPlace !== "" || !pane.car.havePlaces)))
+    // The list beside the keyboard, or above it.
+    readonly property real listX: beside && kbShown && !mirrored ? keyboard.width : 0
+    readonly property real listW: width - (beside && kbShown ? keyboard.width : 0)
+    readonly property real listH: height - queryRow.height - (kbShown && !beside ? keyboard.height : 0)
+    onVisibleChanged: if (!visible) { kbForced = false; kbHidden = false }
+    Connections {
+        target: pane.car
+        // nothing typed: nothing to see more of, and the keyboard is needed
+        onSearchTextChanged: if (pane.car.searchText === "") pane.kbHidden = false
+    }
 
     // debounce live geocoding as the user types
     Timer {
@@ -39,7 +56,7 @@ CarPane {
             height: parent.height
             _screenMargin: 0
             enabled: !pane.car.chargerMode
-            onClicked: pane.kbForced = true
+            onClicked: { pane.kbForced = true; pane.kbHidden = false }
             Icon {
                 id: queryIcon
                 x: Theme.horizontalPageMargin
@@ -161,8 +178,7 @@ CarPane {
     SilicaListView {
         id: placesList
         visible: pane.car.havePlaces && pane.car.searchText.length < 2 && !pane.car.pickPlace && !pane.car.chargerMode
-        anchors { left: parent.left; right: parent.right; top: queryRow.bottom
-                  bottom: pane.kbShown ? keyboard.top : parent.bottom }
+        x: pane.listX; y: queryRow.height; width: pane.listW; height: pane.listH
         clip: true
         model: {
             if (!pane.car.havePlaces) return []
@@ -209,9 +225,9 @@ CarPane {
     SilicaListView {
         id: results
         visible: !placesList.visible
-        anchors { left: parent.left; right: parent.right; top: queryRow.bottom
-                  bottom: pane.kbShown ? keyboard.top : parent.bottom }
+        x: pane.listX; y: queryRow.height; width: pane.listW; height: pane.listH
         clip: true
+        onMovementStarted: if (pane.car.searchText.length > 0) pane.kbHidden = true
         model: {
             if (!pane.map) return null
             if (pane.car.chargerMode) return pane.map.chargerModel
@@ -282,11 +298,14 @@ CarPane {
         id: keyboard
         car: pane.car
         visible: pane.kbShown
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: Math.round(Math.min(pane.height * 0.5, Theme.itemSizeSmall * 4.4))
+        x: pane.beside && pane.mirrored ? pane.width - width : 0
+        width: pane.beside ? Math.min(Math.round(pane.width * 0.56), Theme.itemSizeSmall * 10) : pane.width
+        height: pane.beside ? pane.height - queryRow.height
+                            : Math.round(Math.min(pane.height * 0.5, Theme.itemSizeSmall * 4.4))
+        y: pane.height - height
         actionText: "Search"
         onTyped: pane.typeChar(ch)
         onBackspace: pane.backspace()
-        onAccepted: pane.runSearch()
+        onAccepted: { pane.runSearch(); if (pane.car.searchText.length > 0) pane.kbHidden = true }
     }
 }

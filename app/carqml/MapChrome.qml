@@ -20,6 +20,10 @@ Item {
     readonly property bool panned: !!chrome.map && chrome.map.panned
     // The trip card and what stacks on it.
     readonly property bool trip: chrome.nav && !chrome.previewing && !chrome.pinned
+    // Beside now playing on a small screen (CarMain.narrowSplit) the trip
+    // card is the time and the distance alone: its buttons are on the full
+    // map, one tap away.
+    readonly property bool compact: !!chrome.car && chrome.car.medColumn && chrome.car.narrowSplit
     // The trip card had to go above the speed chip (a narrow map): CarMain
     // then keeps the car in the gap between the turn card and the trip card.
     readonly property bool tripStacked: tripCard.visible && tripCard.stacked
@@ -546,14 +550,14 @@ Item {
         x: chrome.cardX(width)
         // Beside the speed chip when both fit along the bottom (most
         // screens); on a narrow map the card sits above the chip instead.
-        readonly property real natural: Math.max(tripBtns.width + Theme.paddingMedium * 2,
+        readonly property real natural: Math.max(chrome.compact ? 0 : tripBtns.width + Theme.paddingMedium * 2,
                                                  tripInfo.width + Theme.paddingLarge * 2)
         readonly property bool stacked: speedChip.visible
                                         && natural > chrome.cardMaxW - speedChip.width - chrome.gap
         y: stacked ? speedChip.y - height - Theme.paddingMedium
                    : chrome.height - height - chrome.bottomGap
         width: Math.min(chrome.cardMaxW, natural)
-        height: tripInfo.height + tripBtns.height + Theme.paddingMedium * 2
+        height: tripInfo.height + (chrome.compact ? 0 : tripBtns.height) + Theme.paddingMedium * 2
         radius: chrome.cardRadius
         color: chrome.car ? chrome.car.glass : "transparent"
         border.width: chrome.car ? chrome.car.edgeW : 0; border.color: chrome.car ? chrome.car.glassEdge : "transparent"
@@ -648,15 +652,19 @@ Item {
         }
         Row {
             id: tripBtns
+            visible: !chrome.compact
             x: Theme.paddingMedium
             y: tripInfo.y + tripInfo.height
             Repeater {
                 // end the route, add a stop / change it, find chargers
                 model: [ "clear", "search", "charging" ]
+                // Full-size targets, well apart: ending the route by a
+                // near miss on the button beside it would cost the route.
                 IconButton {
-                    width: Theme.itemSizeSmall; height: Theme.itemSizeExtraSmall
+                    objectName: "trip-" + modelData
+                    width: Theme.itemSizeMedium; height: Theme.itemSizeSmall
                     icon.source: "image://theme/icon-m-" + modelData
-                    icon.width: Theme.iconSizeMedium * 0.8; icon.height: icon.width
+                    icon.width: Theme.iconSizeMedium; icon.height: icon.width
                     onClicked: {
                         if (modelData === "clear") { if (chrome.map) chrome.map.clearRoute() }
                         else if (modelData === "search") chrome.car.openSearch()

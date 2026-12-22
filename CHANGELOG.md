@@ -4,6 +4,40 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### Changes
+- **A call no longer takes the car screen.** A call that arrives or starts
+  while the map (or anything but the Phone screen) is showing docks as a bar
+  along the top: who it is, with answer and decline while it rings, mute and
+  hang up after. The map, the next turn and the trip stay on screen, a little
+  lower. A tap on the bar opens the Phone screen, which shows the call in full
+  and has the keypad. Under a full-screen map on a landscape screen the bar
+  takes the place of the now playing bar for as long as the call lasts.
+- **Destination search: the keyboard can be put away.** The Search key, or
+  moving the list of results, hides the keyboard so the whole list shows;
+  a tap on the search line brings it back. On a wide, low screen (a dashboard
+  strip) the keyboard now sits at the driver's side with the list beside it,
+  in place of a keyboard stretched across the whole width with two results
+  above it. The contact search on the Phone screen is laid out the same way.
+- **Larger buttons on the trip card.** End route, search and chargers are
+  full-size touch targets, further apart, so a near miss no longer ends the
+  route.
+- **Upright screens: now playing shows the whole title.** On a narrow upright
+  screen the strip above the rail is higher, the title and artist have the
+  full width beside the cover and the buttons sit under them. Before, the
+  title was cut after about ten letters.
+- **Small screens: the map keeps the screen while a route is driven.** On a
+  small landscape screen (800x480) the map beside now playing is too narrow
+  for the turn, the trip and the speed. There, a route that starts gives the
+  map the whole screen; when now playing is opened during the route the trip
+  card shows the time and the distance alone, and the map takes the screen
+  back 20 seconds after the last touch.
+
+### Fixes
+- A pane of the car screen (search, Phone, Settings, Apps, the play queue)
+  keeps its layout when its height changes while it is open.
+
 ## 1.0.0-rc1 (2026-12-21)
 
 A release candidate for 1.0.0: the car screen is rebuilt as a Sailfish

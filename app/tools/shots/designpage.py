@@ -40,12 +40,15 @@ TITLES = {
     "nomedia": "No music player open",
     "search": "Destination search: saved places",
     "search-typing": "Destination search: typing",
+    "search-results": "Destination search: the keyboard put away",
     "queue": "Play queue",
     "phone": "Phone: recent calls",
     "phone-contacts": "Phone: contacts",
     "phone-contacts-search": "Phone: contact search",
     "phone-keypad": "Phone: keypad",
-    "call-incoming": "Incoming call",
+    "call-banner": "A call rings while navigating",
+    "call-bar": "In a call, the map still on screen",
+    "call-incoming": "Incoming call, on the Phone pane",
     "call-active": "In a call",
     "call-keypad": "In a call, keypad open",
     "settings": "Settings",
@@ -56,11 +59,15 @@ ALL = list(TITLES)
 
 SIZES = [
     ("hd", "1280 × 720 at 240 dpi", "The common 16:9 head unit."),
-    ("small", "800 × 480 at 160 dpi", "A small 7-inch unit. Same layout as above: the density makes it so."),
+    ("small", "800 × 480 at 160 dpi", "A small 7-inch unit. Same layout as above: the density makes it so. "
+                                       "Beside now playing the map is too narrow for the driving cards, so "
+                                       "while a route is driven the trip card drops its buttons there, and "
+                                       "the map takes the screen back 20 seconds after the last touch."),
     ("ford", "1042 × 1080 at 185 dpi", "The visible part of a large upright panel in its 1080p mode. "
                                          "Taller than wide, so the rail runs along the bottom."),
     ("fordlow", "695 × 720 at 123 dpi", "The same panel in its 720p mode: fewer pixels, the same layout."),
-    ("tall", "720 × 1280", "An upright screen. No density given, so sized from the pixels."),
+    ("tall", "720 × 1280", "An upright screen. No density given, so sized from the pixels. Now playing "
+                           "is a higher strip here, with the buttons under the title."),
     ("fullhd", "1920 × 1080", "No density given, so sized from the pixels."),
 ]
 
@@ -199,17 +206,24 @@ the street to turn onto in the primary colour. Lanes sit above when the route kn
 take in the highlight colour, the rest faint. A roundabout is drawn as one, with its exit number.</td></tr>
 <tr><td>Trip card</td><td>Glass, bottom. The time left, large, in the highlight colour (amber from three
 minutes of traffic delay, red from ten); then distance, arrival time and the battery at arrival; then
-end route, search and chargers. On a narrow map it moves above the speed chip.</td></tr>
+end route, search and chargers as full-size buttons, well apart. On a narrow map it moves above the speed
+chip; beside now playing on a small screen it is the two lines alone.</td></tr>
 <tr><td>Notes</td><td>One-line glass cards above the trip card: a faster route (with a bar that runs down
 until the offer ends), a charging stop, a low battery at arrival (red).</td></tr>
 <tr><td>Speed chip</td><td>Glass, far bottom corner: the posted limit as a road sign and the speed beside
 it. The chip turns red above the limit plus the tolerance set in Settings.</td></tr>
 <tr><td>Now playing</td><td>A docked panel: a column at the far side in landscape, a strip above the rail
 in portrait, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
-and a wide play button in the highlight colour.</td></tr>
+and a wide play button in the highlight colour. Where a strip is too narrow for the title beside the
+buttons, it is higher and the buttons go under the title.</td></tr>
+<tr><td>Call bar</td><td>A call does not take the screen. A docked bar along the top of everything beside
+the rail says who it is, with answer and decline while it rings, mute and hang up after; the map, a pane,
+whatever was there gets that much lower. A tap on the bar opens the Phone pane, which shows the call in
+full and has no bar. Under a full-screen map in landscape the bar takes the place of now playing.</td></tr>
 <tr><td>Panes</td><td>Phone, Apps, Settings, Entertainment, the destination search and the play queue fill
 the area beside the rail and hide the map. Each is a Sailfish page: a header at the top right, content
-below.</td></tr>
+below. A keyboard sits under its list and can be put away for the list (the Search key, or moving the
+list); on a wide, low screen it keeps to the driver's side with the list beside it.</td></tr>
 </table>""")
 
     # ---------------------------------------------------------------- colour
@@ -267,8 +281,9 @@ rate past 720 car pixels.</li>
 <table>
 <tr><th>Silica size</th><th>Used for</th></tr>
 <tr><td><code>itemSizeExtraSmall</code></td><td>Round map buttons, one-line notes, lane row</td></tr>
-<tr><td><code>itemSizeSmall</code></td><td>Rail cells, icon buttons, header, search rows</td></tr>
-<tr><td><code>itemSizeMedium</code></td><td>Rail thickness, two-line list rows, speed chip (90 %)</td></tr>
+<tr><td><code>itemSizeSmall</code></td><td>Rail cells, icon buttons, header, search rows, the call bar's buttons</td></tr>
+<tr><td><code>itemSizeMedium</code></td><td>Rail thickness, two-line list rows, speed chip (90 %), the call bar,
+the trip card's buttons (wide)</td></tr>
 <tr><td><code>itemSizeLarge</code></td><td>Turn card, call buttons, the slim now-playing bar</td></tr>
 <tr><td><code>fontSizeExtraLarge</code></td><td>The two values read at a glance: distance to the turn, time left</td></tr>
 <tr><td><code>fontSizeLarge</code></td><td>Speed, track title, search text, keyboard letters</td></tr>
@@ -312,10 +327,16 @@ draws in an offscreen frame</td></tr>
     add("""<h2 id="screens">Screens</h2><p>Every state at 1920 × 720, night.</p>
 <h3>Driving</h3>""")
     add(p.grid(["wide-night-" + s for s in ("drive", "nav", "roundabout", "speeding", "map", "split", "nomedia", "queue")], "g2"))
+    add("<h3>The map under a finger, and routes before they are driven</h3>")
+    add(p.grid(["wide-night-" + s for s in ("panned", "overview", "pin", "preview")], "g2"))
     add("<h3>Destination search</h3>")
+    add("""<p>On this wide, low screen the keyboard sits beside the list. Where it sits under the list
+(the second row: 1280 × 720), the Search key or moving the list puts it away.</p>""")
     add(p.grid(["wide-night-search", "wide-night-search-typing"], "g2"))
+    add(p.grid(["hd-night-search-typing", "hd-night-search-results"], "g2"))
     add("<h3>Phone</h3>")
-    add(p.grid(["wide-night-" + s for s in ("phone", "phone-contacts", "phone-contacts-search", "phone-keypad",
+    add(p.grid(["wide-night-" + s for s in ("call-banner", "call-bar", "phone", "phone-contacts",
+                                              "phone-contacts-search", "phone-keypad",
                                               "call-incoming", "call-active", "call-keypad")], "g2"))
     add("<h3>Settings, Apps, Entertainment</h3>")
     add(p.grid(["wide-night-settings", "wide-night-apps", "wide-night-games"], "g2"))
@@ -323,7 +344,7 @@ draws in an offscreen frame</td></tr>
     # ------------------------------------------------------------------- day
     add("""<h2 id="day">Day</h2><p>The light colour scheme. Silica gives a darker highlight colour for it;
 glass cards get an edge.</p>""")
-    add(p.grid(["wide-day-" + s for s in ("drive", "nav", "speeding", "search-typing", "phone", "call-incoming",
+    add(p.grid(["wide-day-" + s for s in ("drive", "nav", "speeding", "search-typing", "phone", "call-banner",
                                             "settings", "apps")], "g2"))
 
     # ----------------------------------------------------------------- sizes
@@ -332,7 +353,7 @@ how many Theme pixels there are.</p>""")
     for key, title, text in SIZES:
         add("<h3>%s</h3><p>%s</p>" % (html.escape(title), html.escape(text)))
         upright = key in ("ford", "fordlow", "tall")
-        states = ("drive", "nav", "phone-keypad", "settings") if key != "fordlow" else ("drive", "settings")
+        states = ("drive", "nav", "call-banner", "settings") if key != "fordlow" else ("drive", "settings")
         add(p.grid(["%s-night-%s" % (key, s) for s in states], "g4" if upright else "g2"))
 
     # ------------------------------------------------------------------- rhd
@@ -363,6 +384,9 @@ a neighbour.</li>
 <li><b>Over the map: glass, rounded, clear of the corners' occupants.</b> Docked things are flush with the
 edge and have a hairline where they meet the map.</li>
 <li><b>Mirror it.</b> Anything placed by side must follow <code>car.rhd</code>.</li>
+<li><b>A pane's size can change while it is open</b> (the call bar takes its top). Lay its content out from
+the pane's width and height; an item pinned by an anchor and a position at once keeps the size it was
+built with.</li>
 <li><b>Add it to the stills.</b> A state in <code>CarShots.qml</code>, and a tap in its tap test if it can
 be touched.</li>
 </ol>""")
