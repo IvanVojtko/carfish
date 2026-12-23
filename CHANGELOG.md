@@ -26,6 +26,14 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   restarted, to find out why a call came out of the phone instead of the
   car. No numbers or names; Bluetooth addresses are in it.
 
+- **Ready for a spoken navigation voice.** Carfish has none yet, but the
+  connection to the car can now carry one on the car's own voice channel, and
+  the music then goes on quietly underneath instead of stopping. By Jakub
+  Darowski (carfish-lib #57), with fixes on top. Not tried in a car yet.
+- **Music plays on when the car only lowers it**, for a message of its own for
+  example; before, it was paused. When Carfish disconnects it now tells the car
+  it no longer needs the sound.
+
 ### Fixes
 - **Closing Carfish while music plays** no longer leaves the phone silent.
 - **AAC sound** for cars that ask for it could not start; it now does.

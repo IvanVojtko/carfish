@@ -990,7 +990,7 @@ void AudioSource::handleChunk(const QByteArray &data, quint64 timestampUs)
         qCInfo(lcAudio) << (pass ? "media audio: forwarding" : "media audio: muted")
                         << "(on monitor:" << m_onMonitor << ", playing streams:" << m_playingInputs << ")";
     }
-    const QByteArray out = pass ? data : QByteArray(data.size(), '\0');
+    QByteArray out = pass ? data : QByteArray(data.size(), '\0');
     if (m_codec == carfish::AudioCodec::Aac) {
         // The silence is encoded too: the car's decoder keeps its timing.
         if (!m_aac.isRunning()) {
@@ -1003,6 +1003,7 @@ void AudioSource::handleChunk(const QByteArray &data, quint64 timestampUs)
                 return;
             }
         }
+        m_gain.apply(out, m_sampleRate, m_channels);
         m_aac.push(out);
         return;
     }

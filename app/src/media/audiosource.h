@@ -12,6 +12,7 @@
 #include "aacencoder.h"
 #include "mainvolume.h"
 
+#include <carfish/pcmgain.h>
 #include <carfish/streams.h>
 
 typedef struct _GstElement GstElement;
@@ -41,6 +42,9 @@ public:
     }
     // AAC for a car that asks for it, when avenc_aac is installed.
     bool setCodec(carfish::AudioCodec codec) override;
+    // The session lowers the music while the navigation voice speaks. Only
+    // asked of us for AAC: PCM it scales itself.
+    void setGain(double gain) override { m_gain.setTarget(gain); }
 
     // device: PulseAudio source name, e.g. "sink.primary.monitor". The token
     // "@DEFAULT_MONITOR@" (or an empty string) selects "loopback" mode
@@ -137,6 +141,7 @@ private:
     bool m_checkBusy = false;  // an async re-check chain is running
     bool m_checkAgain = false; // another was requested meanwhile
     carfish::AudioCodec m_codec = carfish::AudioCodec::Pcm;
+    carfish::PcmGain m_gain;   // applied before the AAC encoder, see setGain()
     AacEncoder m_aac;          // PCM -> AAC when m_codec is Aac (runs with the capture)
     bool m_aacFailed = false;  // the encoder did not start for this capture (logged once)
     MainVolume m_volume;       // phone media volume held at the top while capturing
