@@ -4,7 +4,12 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
-## Unreleased
+## 1.0.0-rc3 (2026-12-23)
+
+The third release candidate for 1.0.0: a dropped connection no longer loses
+the route, music stays paused through a call, the menu bar can sit at any edge
+of the car screen, live traffic can show the slow roads alone, and a number of
+crashes and freezes are fixed. The RPM is `carfish-1.0.0-rc3.aarch64.rpm`.
 
 ### Changes
 - **The route survives a dropped connection.** When the link to the car drops
@@ -12,12 +17,18 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   was, with the route still running. Before, it started afresh and the route
   was gone. If the car stays away for three minutes the car screen is closed,
   and with it the GPS.
+- **The menu bar on any edge.** *Menu bar* in the car's Settings docks it at the
+  left, right, top or bottom, whatever the driving side is. *Automatic* keeps
+  it where it was: at the driver's side, or along the bottom of an upright
+  screen.
+- **Only slow traffic.** With a TomTom key set, a switch in the car's Settings
+  colours only the roads where traffic is slow, in orange and red, and leaves
+  the ones that flow plain. Closed roads stay grey.
 - **The voice button no longer opens the car's microphone.** Nothing uses it
   yet, and every press recorded the cabin to a file in the home folder until
   the next press. The recording is still there for testing
   (`recordMicrophone=true` in the settings file), for 30 seconds at most. An
   old `~/carfish-mic.wav` can be deleted.
-
 - **Calls: music stays paused, and the log says where the call's sound went.** A
   player is paused for a call even when the phone or the car silenced it
   first, so it no longer runs on unheard, and music is not moved between
@@ -25,7 +36,6 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   audio route, the car's Bluetooth audio and whether PulseAudio was
   restarted, to find out why a call came out of the phone instead of the
   car. No numbers or names; Bluetooth addresses are in it.
-
 - **Ready for a spoken navigation voice.** Carfish has none yet, but the
   connection to the car can now carry one on the car's own voice channel, and
   the music then goes on quietly underneath instead of stopping. By Jakub
@@ -33,6 +43,12 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **Music plays on when the car only lowers it**, for a message of its own for
   example; before, it was paused. When Carfish disconnects it now tells the car
   it no longer needs the sound.
+- **MirrorLink (experimental): two settings for cars that hide the phone while
+  driving**, on the phone's main screen. *Report as certified*, off by default,
+  tells the car Carfish is certified for driving. It is not: a car that checks
+  still hides the picture, and the switch lifts a safety lock, so it is your
+  decision. *Application certificate* sends a certificate file of your own, for
+  a test head unit set up to trust it. Neither has been tried in a car.
 
 ### Fixes
 - **Closing Carfish while music plays** no longer leaves the phone silent.
@@ -54,6 +70,13 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **The root helper serves only Carfish.** Other programs and other users of
   the phone can no longer ask it to change the WiFi or USB setup, and it no
   longer keeps its working files in `/tmp`.
+
+### Known problems
+- **No sound in a second call made right after the first**, over wireless
+  Android Auto. The phone's sound server (PulseAudio) can crash as a call ends,
+  and a call started before it is back stays silent in the car and on the
+  phone. Wait about five seconds between calls. Seen on a Jolla Phone with
+  Sailfish OS 5.2.0.23; Carfish does not work around it yet.
 
 ## 1.0.0-rc2 (2026-12-22)
 
