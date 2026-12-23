@@ -315,8 +315,11 @@ private:
     void startSession(carfish::Transport *transport);
     void startMirrorLinkSession(const QString &interface, const QString &address);
     QString mirrorLinkUuid();              // stable per install: the car remembers the phone by it
-    void endSession(const QString &reason);
+    // keepScene: the car is expected back shortly (see keepCarScene()).
+    void endSession(const QString &reason, bool keepScene = false);
+    void leaveCar();        // end the session and its connection, and what holds only with a car
     void releaseCarScene(); // the session is over: end the car UI it left suspended
+    void keepCarScene();    // the link dropped: keep the car UI, and its route, for a while
     void launchBackendApps();
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
     void savePreviewFrame(const QImage &rgba); // write the preview PNG (throttled)
@@ -338,6 +341,7 @@ private:
     QTimer m_hwSettled;                 // the hardware encoder has run this long in a session
     int m_usbReconnects = 0;            // automatic USB reconnects in a row
     bool m_usbReconnectPending = false; // one is scheduled (cancelled by Stop)
+    QTimer m_sceneKept;                 // the car UI waits this long for the car to come back
     QElapsedTimer m_sessionClock;       // since the current session started
     AppRegistry *m_apps;
     MprisController *m_mpris;

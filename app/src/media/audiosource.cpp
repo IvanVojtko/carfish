@@ -10,6 +10,7 @@
 #include <QLoggingCategory>
 #include <QMetaObject>
 #include <QProcess>
+#include <QThread>
 #include <QVariant>
 
 #include <gst/app/gstappsink.h>
@@ -25,6 +26,37 @@ static const char kClientName[] = "sfauto-media";
 // releasePlayers) must not undo a capture that started again meanwhile.
 static int s_startGen = 0;
 
+// Streams left on the capture sink while a phone call is up; moved back to the
+// phone's own output after it. App-wide, as the session can end mid-call.
+static bool s_inCall = false;
+static std::function<void()> s_afterCall;
+static int s_afterCallGen = 0;
+
+static void runAfterCall()
+{
+    const std::function<void()> f = s_afterCall;
+    s_afterCall = nullptr;
+    if (f)
+        f();
+}
+
+// Streams left on the capture sink while their players stop (see
+// releasePlayers()). Kept here and not only in its timer: the app can close in
+// that time, and no timer fires once the event loop has ended, which left the
+// streams on the silent sink and the phone mute (see finishPending()).
+static const int kHandBackMs = 800;
+static std::function<void()> s_handBack;
+static QElapsedTimer s_handBackSince;
+static int s_handBackGen = 0;
+
+static void runHandBack()
+{
+    const std::function<void()> f = s_handBack;
+    s_handBack = nullptr;
+    if (f)
+        f();
+}
+
 // Config uses the token "@DEFAULT_MONITOR@" to mean "the monitor source of the
 // default sink" — i.e. whatever the phone is *playing* (Spotify etc.), so it can
 // be streamed to the car as media audio. It must NOT be left unresolved: an empty
@@ -38,8 +70,11 @@ static int s_startGen = 0;
 // "Unterbrochen:" for "Sink Input #18", "Sink:", "Corked:"), while the parsers
 // here key on the English words, so on a non-English phone no stream was ever
 // found. Every pactl run whose output we parse (the lists here and in
-// pactlAsync, and `pactl subscribe`) therefore runs with LC_ALL=C. The
-// QProcess::execute() calls only use the exit code and are left as they are.
+// pactlAsync, and `pactl subscribe`) therefore runs with LC_ALL=C.
+//
+// Never QProcess::execute(): it waits for ever, on the thread that also feeds
+// the car, for a PulseAudio that does not answer. Empty = no answer (a list,
+// even one of nothing, has at least one line).
 static QStringList pactl(const QStringList &args)
 {
     QProcess p;
@@ -52,14 +87,14 @@ static QStringList pactl(const QStringList &args)
     return QString::fromUtf8(p.readAllStandardOutput()).split(QLatin1Char('\n'));
 }
 
-// Index of a source by name, from `pactl list short sources` (-1 if not found).
+// Index of a source by name in `pactl list short sources` (-1 if not found).
 // Used to tell whether our capture is already on the wanted monitor, so a
 // routine re-assert does not needlessly re-route the stream.
-static int sourceIndexByName(const QString &name)
+static int sourceIndexByName(const QStringList &shortSources, const QString &name)
 {
     if (name.isEmpty())
         return -1;
-    for (const QString &l : pactl({QStringLiteral("list"), QStringLiteral("short"), QStringLiteral("sources")})) {
+    for (const QString &l : shortSources) {
         const QStringList c = l.split(QLatin1Char('\t'));
         if (c.size() >= 2 && c.at(1).trimmed() == name)
             return c.at(0).trimmed().toInt();
@@ -96,6 +131,22 @@ static QString hardwarePlaybackSink()
 
 // How long after a call ends media capture waits (see start()).
 static const int kAfterCallMs = 4000;
+
+void AudioSource::setPhoneInCall(bool inCall)
+{
+    if (inCall == s_inCall)
+        return;
+    s_inCall = inCall;
+    const int gen = ++s_afterCallGen;
+    if (inCall)
+        return;
+    // Later than the capture's own restart, which takes the streams over and
+    // makes this a no-op; it matters when the car no longer wants media.
+    QTimer::singleShot(kAfterCallMs + 3000, QCoreApplication::instance(), [gen] {
+        if (gen == s_afterCallGen)
+            runAfterCall();
+    });
+}
 
 AudioSource::AudioSource(QObject *parent)
     : carfish::AudioStream(parent)
@@ -166,6 +217,9 @@ void AudioSource::setCallActive(bool active)
         if (m_pipeline || m_loopback) {
             stopCapture(); // pauses what plays; resumed after the call
             emit log(tr("media audio: paused for the phone call"));
+        } else if (m_released.isValid() && m_released.elapsed() < 5000) {
+            // The car took audio focus for this call before we heard of it.
+            pauseForLater();
         }
         return;
     }
@@ -309,6 +363,13 @@ bool AudioSource::ensureCaptureSink(QString *monitor, QString *error)
         return names;
     };
     QStringList names = listSinks();
+    if (names.isEmpty()) {
+        // There is always a sink: PulseAudio did not answer. Asking it for
+        // more would only block longer; the caller tries again.
+        if (error)
+            *error = QStringLiteral("PulseAudio does not answer");
+        return false;
+    }
 
     // Prefer an existing null sink: the stock "sink.null", a leftover of ours,
     // then any other "*null*" sink. These are reused as-is (not unloaded on stop).
@@ -417,8 +478,16 @@ void AudioSource::adoptFrom(const QStringList &lines, bool async)
         const QStringList args = {QStringLiteral("move-sink-input"), QString::number(in.idx), m_captureSink};
         if (async) {
             pactlAsync(args, [](bool, const QStringList &) {});
-        } else if (QProcess::execute(QStringLiteral("pactl"), args) != 0) {
-            continue;
+        } else {
+            QProcess p;
+            p.start(QStringLiteral("pactl"), args);
+            if (!p.waitForFinished(1500)) {
+                // The 2 s watch moves the rest, without blocking.
+                qCWarning(lcAudio) << "PulseAudio does not answer; media streams are adopted later";
+                break;
+            }
+            if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0)
+                continue;
         }
         ++moved;
         if (!in.corked)
@@ -478,7 +547,10 @@ void AudioSource::releasePlayers()
     bool playing = false;
     int idx = -1;
     bool corked = false;
-    for (const QString &raw : pactl({QStringLiteral("list"), QStringLiteral("sink-inputs")})) {
+    // No sinks: PulseAudio does not answer, and would only hold us up again.
+    const QStringList inputs = sinkName.isEmpty()
+            ? QStringList() : pactl({QStringLiteral("list"), QStringLiteral("sink-inputs")});
+    for (const QString &raw : inputs) {
         const QString l = raw.trimmed();
         if (l.startsWith(QLatin1String("Sink Input #"))) {
             idx = l.midRef(12).toInt();
@@ -497,39 +569,87 @@ void AudioSource::releasePlayers()
 
     // Pause first; while the players stop, their streams stay on the silent
     // capture sink so the phone speaker does not blurt out the next second.
-    const QStringList paused = playing ? pausePlayingPlayers() : QStringList();
-    // Resumed when we capture again (the car gives audio focus back, the call
-    // ends). Added to, not replaced: a call and a focus loss can both stop us.
-    for (const QString &name : paused)
-        if (!m_pausedPlayers.contains(name))
-            m_pausedPlayers << name;
-    for (const QString &name : paused)
-        emit log(QStringLiteral("media audio: paused %1").arg(name));
+    // A ringing phone may already have corked the streams (its audio policy
+    // does), while the player still thinks it plays: ask the players then, or
+    // Spotify runs on unheard through the call.
+    const bool pause = playing || m_callHold;
+    if (pause)
+        pauseForLater();
 
     m_volume.restore();
     const QString v = m_volume.takeLog();
     if (!v.isEmpty())
         emit log(v);
 
-    const QString hw = hardwarePlaybackSink();
     const QString module = m_captureModule;
     const int gen = s_startGen;
-    auto handBack = [ours, hw, module, gen] {
+    auto handBack = [ours, module, gen] {
         if (gen != s_startGen)
             return; // capturing again: the streams belong to the new capture
+        if (ours.isEmpty() && module.isEmpty())
+            return;
+        // In a process of its own, one after the other: nothing here waits for
+        // PulseAudio, and it is finished even when Carfish exits meanwhile.
+        QStringList args = {QStringLiteral("-c"),
+                            QStringLiteral("sink=$1; module=$2; shift 2; "
+                                           "for i; do pactl move-sink-input \"$i\" \"$sink\"; done; "
+                                           "[ -z \"$module\" ] || pactl unload-module \"$module\""),
+                            QStringLiteral("carfish-hand-back"), hardwarePlaybackSink(), module};
         for (int i : ours)
-            QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("move-sink-input"), QString::number(i), hw});
-        if (!module.isEmpty()) {
-            QProcess::execute(QStringLiteral("pactl"), {QStringLiteral("unload-module"), module});
-            qCInfo(lcAudio) << "unloaded capture sink module" << module;
-        }
+            args << QString::number(i);
+        if (!QProcess::startDetached(QStringLiteral("/bin/sh"), args))
+            qCWarning(lcAudio) << "cannot give the media streams back to the phone";
+        else
+            qCInfo(lcAudio) << "gave" << ours.size() << "media streams back to" << args.at(3)
+                            << (module.isEmpty() ? "" : "and removed our capture sink");
     };
-    if (paused.isEmpty())
+    if (m_callHold || s_inCall) {
+        // Don't move streams while the phone routes the call's audio.
+        s_afterCall = handBack;
+        static bool atQuit = false;
+        if (!atQuit) {
+            atQuit = true;
+            connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, [] { runAfterCall(); });
+        }
+    } else if (!pause) {
         handBack();
-    else
-        QTimer::singleShot(800, QCoreApplication::instance(), handBack);
+    } else {
+        // One waiting at a time: an older one belongs to a capture that has
+        // started again since, and does nothing any more.
+        s_handBack = handBack;
+        s_handBackSince.start();
+        const int waiting = ++s_handBackGen;
+        QTimer::singleShot(kHandBackMs, QCoreApplication::instance(), [waiting] {
+            if (waiting == s_handBackGen)
+                runHandBack();
+        });
+    }
     m_captureModule.clear();
     m_captureSink.clear();
+}
+
+void AudioSource::finishPending()
+{
+    if (s_handBack) {
+        // The players get the rest of their time to stop: moved sooner, a
+        // stream that still plays is heard from the phone speaker.
+        const qint64 left = kHandBackMs - s_handBackSince.elapsed();
+        if (left > 0)
+            QThread::msleep(ulong(left));
+        runHandBack();
+    }
+    runAfterCall();
+}
+
+void AudioSource::pauseForLater()
+{
+    // Resumed when we capture again (the car gives audio focus back, the call
+    // ends). Added to, not replaced: a call and a focus loss can both stop us.
+    for (const QString &name : pausePlayingPlayers()) {
+        if (!m_pausedPlayers.contains(name))
+            m_pausedPlayers << name;
+        emit log(QStringLiteral("media audio: paused %1").arg(name));
+    }
 }
 
 QStringList AudioSource::pausePlayingPlayers()
@@ -626,13 +746,21 @@ void AudioSource::moveCaptureToMonitor()
         m_onMonitor = false;
         return;
     }
-    m_monitorIdx = sourceIndexByName(m_device);
-    pinFrom(pactl({QStringLiteral("list"), QStringLiteral("source-outputs")}), false);
+    // Silence goes to the car until the answers are in (m_onMonitor).
+    pactlAsync({QStringLiteral("list"), QStringLiteral("short"), QStringLiteral("sources")},
+               [this](bool ok, const QStringList &sources) {
+        if (ok)
+            m_monitorIdx = sourceIndexByName(sources, m_device);
+        pactlAsync({QStringLiteral("list"), QStringLiteral("source-outputs")}, [this](bool ok, const QStringList &l) {
+            if (ok)
+                pinFrom(l);
+        });
+    });
 }
 
 // Parse `pactl list source-outputs`: find our record stream, move it back onto
 // the monitor if droid parked it elsewhere (the mic), and set the gate.
-void AudioSource::pinFrom(const QStringList &lines, bool async)
+void AudioSource::pinFrom(const QStringList &lines)
 {
     if (!m_pipeline || m_device.isEmpty()) {
         m_onMonitor = false;
@@ -658,30 +786,22 @@ void AudioSource::pinFrom(const QStringList &lines, bool async)
             // move anyway to be safe.
             if (target < 0 || curSource != target) {
                 ++moved;
-                const QStringList args = {QStringLiteral("move-source-output"), QString::number(idx), m_device};
-                if (async) {
-                    // Off the monitor (on the mic): mute until the move lands.
-                    m_onMonitor = false;
-                    pactlAsync(args, [this](bool ok, const QStringList &) {
-                        m_onMonitor = ok && m_pipeline;
-                        if (ok)
-                            emit captureChanged(m_device);
-                    });
-                    verified = false;
-                } else {
-                    verified = QProcess::execute(QStringLiteral("pactl"), args) == 0;
-                }
+                // Off the monitor (on the mic): mute until the move lands.
+                m_onMonitor = false;
+                pactlAsync({QStringLiteral("move-source-output"), QString::number(idx), m_device},
+                           [this](bool ok, const QStringList &) {
+                    m_onMonitor = ok && m_pipeline;
+                    if (ok)
+                        emit captureChanged(m_device);
+                });
             } else {
                 verified = true;
             }
         }
     }
-    if (!async || !moved)
+    if (!moved)
         m_onMonitor = verified;
-    if (moved && !async) {
-        qCInfo(lcAudio) << "forced capture onto" << m_device;
-        emit captureChanged(m_device);
-    } else if (moved) {
+    if (moved) {
         qCInfo(lcAudio) << "capture was off the monitor; moving it back onto" << m_device;
     } else if (!found) {
         qCWarning(lcAudio) << "capture stream not found to move onto" << m_device;
@@ -712,7 +832,7 @@ void AudioSource::followActiveSink()
     // "nothing playing" (which muted the car until the next tick).
     pactlAsync({QStringLiteral("list"), QStringLiteral("source-outputs")}, [this](bool ok, const QStringList &l) {
         if (ok)
-            pinFrom(l, true);
+            pinFrom(l);
         pactlAsync({QStringLiteral("list"), QStringLiteral("short"), QStringLiteral("sinks")},
                    [this](bool ok, const QStringList &l) {
             if (ok)
@@ -746,8 +866,11 @@ void AudioSource::stopCapture()
     stopPulseEvents();
     teardownPipeline();
     m_aac.stop();
+    m_aacFailed = false;
     if (m_loopback)
         releasePlayers();
+    if (m_loopback)
+        m_released.start();
     m_loopback = false;
 }
 
@@ -871,8 +994,11 @@ void AudioSource::handleChunk(const QByteArray &data, quint64 timestampUs)
     if (m_codec == carfish::AudioCodec::Aac) {
         // The silence is encoded too: the car's decoder keeps its timing.
         if (!m_aac.isRunning()) {
+            if (m_aacFailed)
+                return; // said once; not again for every chunk
             QString error;
             if (!m_aac.start(m_sampleRate, m_channels, &error)) {
+                m_aacFailed = true;
                 emit log(tr("media audio: %1").arg(error));
                 return;
             }
@@ -891,6 +1017,7 @@ bool AudioSource::setCodec(carfish::AudioCodec codec)
     }
     if (codec != m_codec)
         m_aac.stop(); // started again at the next chunk, if still wanted
+    m_aacFailed = false;
     m_codec = codec;
     return true;
 }

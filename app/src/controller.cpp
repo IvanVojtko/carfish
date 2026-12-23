@@ -19,6 +19,7 @@
 #include "games/doomgame.h"
 #include "led/ledcontroller.h"
 #include "media/audiosource.h"
+#include "media/callaudiolog.h"
 #include "media/carscreen.h"
 #include "media/carscreenstream.h"
 #include "media/carvideostream.h"
@@ -82,6 +83,9 @@ static QString redactLocation(const QString &line)
 static constexpr int kMaxLogLines = 200;
 // Android's "head unit server" developer option listens on the same port.
 static constexpr quint16 kHeadUnitServerPort = 5277;
+// How long the car UI and its route outlive a dropped link. A Honda that had
+// just booted needed two minutes to take a session again.
+static constexpr int kSceneKeptMs = 3 * 60 * 1000;
 
 // The phone identity for wireless head units (WifiVersionResponse). Kept
 // exactly as before the move to carfish-lib: a car recognises the phone by it.
@@ -177,6 +181,16 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     // Let the car QML drop diagnostics into the durable log (carScreen.log(...)).
     connect(m_screen, &CarScreen::logMessage, this, &Controller::appendLog);
     connect(m_phone, &PhoneManager::log, this, &Controller::appendLog);
+    // Every call: where its audio goes, and when streams held back for it may
+    // move again (that can outlive the session and its AudioSource).
+    auto *callLog = new CallAudioLog(this);
+    connect(callLog, &CallAudioLog::log, this, &Controller::appendLog);
+    auto followCall = [this, callLog] {
+        callLog->setCall(m_phone->hasCall(), m_phone->incoming(), m_phone->connected());
+        AudioSource::setPhoneInCall(m_phone->hasCall());
+    };
+    connect(m_phone, &PhoneManager::callChanged, this, followCall);
+    followCall();
     connect(m_leds, &LedController::log, this, &Controller::appendLog);
     // Push the saved TomTom traffic key + toggle and the map orientation to the car
     // map, and persist them when they are flipped from the on-map buttons.
@@ -294,6 +308,16 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     // and calls carConnected()/carDisconnected() (launching us first if needed).
     m_usbAutoTimer.setSingleShot(true);
     m_usbAutoTimer.setInterval(15000);
+    // The car did not come back for its picture: the drive is over. The car
+    // UI must not go on for ever unseen, with the GPS on.
+    m_sceneKept.setSingleShot(true);
+    m_sceneKept.setInterval(kSceneKeptMs);
+    connect(&m_sceneKept, &QTimer::timeout, this, [this] {
+        if (m_screen->suspended())
+            appendLog(tr("the car has not come back: closing the car screen and its route"));
+        releaseCarScene();
+    });
+    connect(m_screen, &CarScreen::started, &m_sceneKept, &QTimer::stop);
     connect(&m_usbAutoTimer, &QTimer::timeout, this, [this] {
         if (!m_usbAuto)
             return;
@@ -593,6 +617,12 @@ void Controller::carConnected(const QString &mode, const QString &device, const 
             return;
         }
         startUsbAuto();
+        if (!m_running) {
+            // The wired attempt did not even start: there is no wait whose
+            // end could take us back.
+            m_resumeWireless = false;
+            m_resumeDevice.clear();
+        }
     } else if (mode == QLatin1String("wireless")) {
         if (m_running)
             return; // already projecting (a cable session wins over Bluetooth)
@@ -605,6 +635,12 @@ void Controller::carConnected(const QString &mode, const QString &device, const 
 
 void Controller::carDisconnected(const QString &mode, const QString &device)
 {
+    // The car a cable took over from has left: nothing to go back to when
+    // the cable turns out to be for charging only.
+    if (mode == QLatin1String("wireless") && m_resumeWireless && device == m_resumeDevice) {
+        m_resumeWireless = false;
+        m_resumeDevice.clear();
+    }
     if (!m_running)
         return;
     const bool ml = mirrorLinkRunning();
@@ -1394,6 +1430,12 @@ void Controller::start(int mode)
         connect(m_usbHelper, &carfish::UsbGadgetClient::startRequested, this, [this](const QString &model) {
             m_usbAuto = false; // a car answered: no auto-start timeout any more
             m_usbAutoTimer.stop();
+            // ... and no going back to wireless: the cable is this car's. Left
+            // set, the wait for the car after the drive's last session took
+            // it for a port without Android Auto and started wireless again,
+            // for a car that had gone, and Carfish never closed.
+            m_resumeWireless = false;
+            m_resumeDevice.clear();
             appendLog(tr("USB: car started Android Auto (%1)").arg(model));
             setState(tr("Switching USB to accessory mode"));
             m_usbSwitchTimer.start();
@@ -1440,6 +1482,11 @@ void Controller::startSession(carfish::Transport *transport)
     // own screen until then. A wireless car already knows us (it was paired to
     // start the session), so its pairing is left alone.
     cfg.bluetoothPairing = m_mode == Usb;
+    // There is no voice assistant to listen yet, so the car's voice button
+    // must not open the cabin microphone. Recording it to a file is a test of
+    // the audio path, for whoever sets this by hand in carfish.conf.
+    const bool recordMic = m_settings.value(QStringLiteral("recordMicrophone"), false).toBool();
+    cfg.voiceKeyOpensMicrophone = recordMic;
     // Media audio from the phone's players ("none", for the desktop simulator:
     // no media audio channel at all).
     AudioSource *audio = nullptr;
@@ -1545,19 +1592,22 @@ void Controller::startSession(carfish::Transport *transport)
         session->updateNavigation(nav->toUpdate());
     }
 
-    // The car's microphone (voice button): recorded to a WAV file for now; a
-    // voice assistant / telephony uplink can attach to MicReceiver::pcm().
-    auto *mic = new MicReceiver(session);
-    connect(session, &carfish::Session::microphoneStarted, mic, [this, mic](int rate, int channels) {
-        const QString wav = QDir::homePath() + QStringLiteral("/carfish-mic.wav");
-        QString err;
-        if (!mic->begin(rate, channels, wav, &err))
-            appendLog(tr("microphone capture error: %1").arg(err));
-        else
-            appendLog(tr("microphone: recording to %1").arg(wav));
-    });
-    connect(session, &carfish::Session::microphoneData, mic, &MicReceiver::feed);
-    connect(session, &carfish::Session::microphoneStopped, mic, &MicReceiver::end);
+    // The car's microphone (voice button), only when asked for above: recorded
+    // to a WAV file. A voice assistant / telephony uplink can attach to
+    // MicReceiver::pcm().
+    if (recordMic) {
+        auto *mic = new MicReceiver(session);
+        connect(session, &carfish::Session::microphoneStarted, mic, [this, mic](int rate, int channels) {
+            const QString wav = QDir::homePath() + QStringLiteral("/carfish-mic.wav");
+            QString err;
+            if (!mic->begin(rate, channels, wav, &err))
+                appendLog(tr("microphone capture error: %1").arg(err));
+            else
+                appendLog(tr("microphone: recording to %1").arg(wav));
+        });
+        connect(session, &carfish::Session::microphoneData, mic, &MicReceiver::feed);
+        connect(session, &carfish::Session::microphoneStopped, mic, &MicReceiver::end);
+    }
 
     // Game sound has to follow the picture, but cars keep a long queue of
     // media audio (a Mach-E held a second of it). While a game plays, ask the
@@ -1605,12 +1655,15 @@ void Controller::startSession(carfish::Transport *transport)
     connect(m_mpris, &MprisController::positionChanged, m_session.data(), [this] { pushMediaStatus(); });
     connect(m_session.data(), &carfish::Session::finished, this, [this](const QString &reason) {
         appendLog(tr("Session ended: %1").arg(reason));
-        releaseCarScene();
         if (m_mode == Wireless && m_running && m_wireless) {
             // Auto-reconnect: re-arm the wireless bring-up so a dropped car comes
             // back on its own, without a manual Stop/Start. Stays registered with
             // BlueZ throughout; the next readyForProjection replaces the session.
             setState(tr("Reconnecting to head unit"));
+            // This connection is finished, though the car's end may not know
+            // it: close it now, not when the next one is up.
+            leaveCar();
+            keepCarScene();
             m_wireless->retrySoon();
         } else if (m_mode == Usb && m_running && m_session && m_session->reachedCar()) {
             // The car dropped a running wired session (some cars reset USB or
@@ -1624,8 +1677,9 @@ void Controller::startSession(carfish::Transport *transport)
             static const int kRetries = int(sizeof(kRetryDelaysMs) / sizeof(kRetryDelaysMs[0]));
             if (m_sessionClock.elapsed() > 30000)
                 m_usbReconnects = 0;
-            endSession(reason);
-            if (m_usbReconnects < kRetries) {
+            const bool again = m_usbReconnects < kRetries;
+            endSession(reason, again);
+            if (again) {
                 const int delay = kRetryDelaysMs[m_usbReconnects];
                 ++m_usbReconnects;
                 m_usbReconnectPending = true;
@@ -1915,12 +1969,45 @@ void Controller::releaseCarScene()
     });
 }
 
-void Controller::endSession(const QString &reason)
+// The link to the car dropped and is being set up again: the route being
+// driven must be there when the picture comes back. It is, for as long as the
+// scene lives; the map goes on following the GPS in it. Counted from the first
+// drop, over all tries, until the car takes the picture again.
+void Controller::keepCarScene()
+{
+    if (m_screen->suspended() && !m_sceneKept.isActive())
+        m_sceneKept.start();
+}
+
+void Controller::leaveCar()
 {
     if (m_screenCarConnected) {
         m_screenCarConnected = false;
         emit screenCarChanged();
     }
+    if (m_session) {
+        m_session->disconnect(this);
+        m_session->shutdown();
+        m_session->deleteLater();
+        m_session = nullptr;
+        // The session is over and Carfish is still here.
+        if (m_settings.contains(QStringLiteral("hwEncoderTrying"))) {
+            m_hwSettled.stop();
+            markHwEncoderTrying(false);
+        }
+    }
+    if (m_transport) {
+        m_transport->stop();
+        m_transport->deleteLater();
+        m_transport = nullptr;
+    }
+    // No car, no game: and the next car must report "parked" afresh.
+    m_games->stop();
+    m_screen->setDrivingStatus(-1);
+}
+
+void Controller::endSession(const QString &reason, bool keepScene)
+{
     m_usbAutoTimer.stop();
     m_usbAuto = false;
     if (m_mlSession) {
@@ -1935,20 +2022,12 @@ void Controller::endSession(const QString &reason)
         m_mlUsb->deleteLater();
         m_mlUsb = nullptr;
     }
-    if (m_session) {
-        m_session->disconnect(this);
-        m_session->shutdown();
-        m_session->deleteLater();
+    leaveCar();
+    if (keepScene) {
+        keepCarScene();
+    } else {
+        m_sceneKept.stop();
         releaseCarScene();
-        // The session is over and Carfish is still here.
-        if (m_settings.contains(QStringLiteral("hwEncoderTrying"))) {
-            m_hwSettled.stop();
-            markHwEncoderTrying(false);
-        }
-    }
-    if (m_transport) {
-        m_transport->stop();
-        m_transport->deleteLater();
     }
     if (m_wireless) {
         m_wireless->stop();
@@ -1957,9 +2036,6 @@ void Controller::endSession(const QString &reason)
     }
     m_usbSwitchTimer.stop();
     m_leds->stop();
-    // No car, no game: and the next car must report "parked" afresh.
-    m_games->stop();
-    m_screen->setDrivingStatus(-1);
     if (m_usbHelper) {
         m_usbHelper->stop(); // restores usb-moded / the normal USB gadget
         m_usbHelper->deleteLater();

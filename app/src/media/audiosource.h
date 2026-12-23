@@ -60,6 +60,13 @@ public:
     // left the capture dead after it). After the call, capture starts again if
     // the car still wants media, and the paused players resume.
     void setCallActive(bool active);
+    // The same for the whole app, session or not: media streams released
+    // during a call go back to the phone's own output only after it.
+    static void setPhoneInCall(bool inCall);
+    // Before the app exits, once the session has ended: gives back, now, the
+    // streams whose hand-back still waits (for the players to stop, or for a
+    // call to end). No timer fires any more by then.
+    static void finishPending();
     bool isRunning() const { return m_pipeline != nullptr; }
     // The source actually captured (after resolving "@DEFAULT_MONITOR@").
     QString resolvedDevice() const { return m_device; }
@@ -95,13 +102,14 @@ private:
     bool ensureCaptureSink(QString *monitor, QString *error); // create/find the capture sink
     void adoptPlayers();   // redirect media streams into the capture sink (blocking; start only)
     void adoptFrom(const QStringList &sinkInputs, bool async);
-    void pinFrom(const QStringList &sourceOutputs, bool async);
+    void pinFrom(const QStringList &sourceOutputs);
     static QHash<int, QString> parseSinkNames(const QStringList &shortSinks);
     void pactlAsync(const QStringList &args, std::function<void(bool, const QStringList &)> done);
     void releasePlayers(); // move them back to real hardware + unload the sink
     // Pause the MPRIS players that are playing (Android's "audio becoming
     // noisy" when the car goes away); returns the D-Bus names paused.
     QStringList pausePlayingPlayers();
+    void pauseForLater(); // the same, remembered in m_pausedPlayers and logged
 
     GstElement *m_pipeline = nullptr;
     QString m_requestedDevice = QStringLiteral("@DEFAULT_MONITOR@");
@@ -130,11 +138,13 @@ private:
     bool m_checkAgain = false; // another was requested meanwhile
     carfish::AudioCodec m_codec = carfish::AudioCodec::Pcm;
     AacEncoder m_aac;          // PCM -> AAC when m_codec is Aac (runs with the capture)
+    bool m_aacFailed = false;  // the encoder did not start for this capture (logged once)
     MainVolume m_volume;       // phone media volume held at the top while capturing
     QStringList m_pausedPlayers; // paused by us when the car took audio focus
     QString m_startDevice;     // as passed to start(), for resumeCapture()
     bool m_wanted = false;     // the car has given us media audio focus (start() .. stop())
     bool m_callHold = false;   // a phone call is up: no capture
+    QElapsedTimer m_released;  // since capture last stopped (invalid: never)
     QTimer m_resume;           // capture again a moment after the call / after a failure
     int m_resumeTries = 0;
     QElapsedTimer m_callEnded;  // since the last call ended (invalid: none yet)

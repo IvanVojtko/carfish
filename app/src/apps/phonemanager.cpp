@@ -215,6 +215,9 @@ void PhoneManager::answer()
     m_callStatus = 1;
     emit callChanged();
 #else
+    // Tells a call answered here from one answered with the car's own button
+    // (that one goes over Bluetooth hands-free and never reaches us).
+    emit log(QStringLiteral("call audio: answered from Carfish"));
     if (m_call && m_call->isValid())
         m_call->asyncCall(QStringLiteral("answer"));
 #endif

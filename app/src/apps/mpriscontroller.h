@@ -1,10 +1,16 @@
 #pragma once
 
+#include <QDBusMessage>
 #include <QObject>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
+#include <QVector>
+
+#include <functional>
+
+class QDBusObjectPath;
 
 // Watches the session bus for MPRIS media players (org.mpris.MediaPlayer2.*),
 // tracks the currently active one's metadata and playback state, and forwards
@@ -92,17 +98,34 @@ private slots:
     void onNameOwnerChanged(const QString &name, const QString &oldOwner, const QString &newOwner);
 
 private:
-    QStringList players() const;             // current org.mpris.MediaPlayer2.* names
+    // Every question to the bus is asynchronous: see kReplyMs in the .cpp.
+    void ask(const QDBusMessage &msg, const std::function<void(bool, const QDBusMessage &)> &done);
+    void askProperty(const QString &service, const QString &iface, const QString &prop,
+                     const std::function<void(const QVariant &)> &done); // invalid = no answer
+    void choosePlayer();                     // refresh() has all its answers
     void selectPlayer(const QString &service);
     void call(const QString &method);
     void readState();                        // pull Metadata + PlaybackStatus + length
+    void askState(bool onlyIfChanged);
+    void applyState(const QVariantMap &props);
+    void setQueue(const QList<QDBusObjectPath> &paths, const QVariant &metadata);
     void pollPosition();                     // poll the player's Position (not in PropertiesChanged)
-    void checkState();                       // async: re-read if status/track changed unannounced
+    void checkState();                       // re-read if status/track changed unannounced
     void confirmSoon();                      // re-check a few times after a transport command
     void setPlayerConnected(const QString &service, bool on);
-    bool isPreferred(const QString &service) const;
+    bool matchesPreferred(const QString &name, bool busName) const;
+
+    // The players refresh() found, filled in as they answer.
+    struct Found { QString service; bool playing; bool preferred; };
+    QVector<Found> m_found;
+    int m_answersDue = 0;
+    int m_scan = 0;           // the latest refresh(); answers to older ones are ignored
 
     QString m_service;        // the chosen player's bus name, empty if none
+    QString m_stateOf;        // the player title, artist, ... below are from
+    bool m_positionAsked = false;
+    int m_seeks = 0;          // position answers from before the last seek are ignored
+    int m_queueAsked = 0;     // the latest refreshQueue()
     bool m_playing = false;
     QString m_title, m_artist, m_album, m_artUrl;
     qint64 m_positionUs = 0;  // current position, microseconds

@@ -1,51 +1,43 @@
 #include "contactshelper.h"
+#include "callercheck.h"
 
 #include <QDBusConnection>
-#include <QDBusConnectionInterface>
+#include <QDBusError>
 #include <QDBusMessage>
-#include <QDBusReply>
 #include <QDebug>
 #include <QSet>
-#include <QDir>
 #include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-
-#include <cstdio>
-#include <cstdlib>
-#include <pwd.h>
-#include <unistd.h>
+#include <QTemporaryDir>
 
 ContactsHelper::ContactsHelper(QObject *parent)
     : QObject(parent)
 {
 }
 
-static QString contactsDbPath()
-{
-    QString home = QStringLiteral("/home/defaultuser");
-    if (struct passwd *pw = getpwnam("defaultuser"))
-        home = QString::fromLocal8Bit(pw->pw_dir);
-    return home + QStringLiteral("/.local/share/system/privileged/Contacts/qtcontacts-sqlite/contacts.db");
-}
-
 QStringList ContactsHelper::contacts()
 {
     QStringList out;
-    const QString src = contactsDbPath();
+    QString home = QStringLiteral("/home/defaultuser");
+    deviceUser(nullptr, &home);
+    const QString src = home
+            + QStringLiteral("/.local/share/system/privileged/Contacts/qtcontacts-sqlite/contacts.db");
     if (!QFile::exists(src)) {
         qWarning() << "carfish-helper: contacts DB not found at" << src;
         return out;
     }
 
-    // Work on a copy so we never write to the user's real DB (its WAL). Root can
-    // read the privileged directory; the copy lands in /tmp (world-readable dir).
-    const QString dir = QStringLiteral("/tmp/carfish-contacts");
-    QDir().mkpath(dir);
-    const QString copy = dir + QStringLiteral("/contacts.db");
-    for (const QString &suf : { QString(), QStringLiteral("-wal"), QStringLiteral("-shm") })
-        QFile::remove(copy + suf);
+    // Work on a copy so we never write to the user's real DB (its WAL). It goes
+    // into a new directory of our own (mode 0700, random name) under /run, where
+    // only root can create anything. Gone with `dir`.
+    QTemporaryDir dir(QStringLiteral("/run/carfish-helper-XXXXXX"));
+    if (!dir.isValid()) {
+        qWarning() << "carfish-helper: cannot make a work directory under /run";
+        return out;
+    }
+    const QString copy = dir.path() + QStringLiteral("/contacts.db");
     if (!QFile::copy(src, copy)) {
         qWarning() << "carfish-helper: cannot copy contacts DB";
         return out;
@@ -75,14 +67,6 @@ QStringList ContactsHelper::contacts()
             QStringList tables;
             { QSqlQuery q(QStringLiteral("SELECT name FROM sqlite_master WHERE type='table'"), db);
               while (q.next()) tables << q.value(0).toString(); }
-
-            // Full schema dump (readable) for diagnosing any future change.
-            QFile sf(dir + QStringLiteral("/schema.txt"));
-            if (sf.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                for (const QString &t : tables)
-                    sf.write((t + QStringLiteral(": ") + colsOf(t).join(QLatin1Char(',')) + QLatin1Char('\n')).toUtf8());
-                sf.close();
-            }
 
             // Build a coalesced name expression from whichever name tables exist.
             QStringList joins, nameParts;
@@ -124,6 +108,9 @@ QStringList ContactsHelper::contacts()
                             .arg(nameExpr, joins.join(QLatin1Char(' ')), subTypes, contexts,
                                  where.join(QStringLiteral(" AND "))))) {
                 qWarning() << "carfish-helper: contacts query:" << q.lastError().text();
+                // The schema, for adapting the query to a new version of it.
+                for (const QString &t : tables)
+                    qWarning().noquote() << "carfish-helper: contacts schema:" << t << colsOf(t).join(QLatin1Char(','));
             } else {
                 // Sailfish keeps each person once per address book plus once in
                 // the merged ("aggregate") address book, so the same name and
@@ -165,8 +152,6 @@ QStringList ContactsHelper::contacts()
         }
     }
     QSqlDatabase::removeDatabase(QStringLiteral("carfish_contacts"));
-    for (const QString &suf : { QString(), QStringLiteral("-wal"), QStringLiteral("-shm") })
-        QFile::remove(copy + suf);
 
     qInfo() << "carfish-helper: provided" << count << "contact numbers";
     return out;
@@ -176,56 +161,6 @@ ContactsAdaptor::ContactsAdaptor(ContactsHelper *helper)
     : QDBusAbstractAdaptor(helper)
     , m_helper(helper)
 {
-}
-
-static const char *kCarfishExe = "/usr/bin/carfish";
-
-// Whether the D-Bus caller runs the Carfish binary: its executable is
-// /usr/bin/carfish, or it is an app-launcher booster (how the home screen
-// starts apps: the booster process loads the app binary as code) with
-// /usr/bin/carfish mapped executable. Returns what it found for the log.
-static bool callerIsCarfish(const QDBusConnection &bus, const QString &sender, uint *uid, QString *what)
-{
-    QDBusConnectionInterface *iface = bus.interface();
-    const QDBusReply<uint> pid = iface->servicePid(sender);
-    const QDBusReply<uint> u = iface->serviceUid(sender);
-    *uid = u.isValid() ? u.value() : uint(-1);
-    if (!pid.isValid()) {
-        *what = QStringLiteral("unknown caller");
-        return false;
-    }
-    const QByteArray proc = QByteArrayLiteral("/proc/") + QByteArray::number(pid.value());
-    char buf[512];
-    const ssize_t n = ::readlink((proc + "/exe").constData(), buf, sizeof buf - 1);
-    QByteArray exe = n > 0 ? QByteArray(buf, int(n)) : QByteArray();
-    if (exe.endsWith(" (deleted)")) // the binary was replaced by an update
-        exe.chop(10);
-    *what = QString::fromLocal8Bit(exe);
-    if (exe == kCarfishExe)
-        return true;
-    if (!exe.startsWith("/usr/libexec/mapplauncherd/"))
-        return false;
-    // Read with stdio: /proc files report size 0, so QFile::atEnd() is true
-    // before anything is read and a `while (!atEnd())` loop never ran. That
-    // refused every booster-launched Carfish, i.e. every car session, so the
-    // recent calls showed bare numbers.
-    FILE *maps = ::fopen((proc + "/maps").constData(), "re");
-    if (!maps)
-        return false;
-    bool found = false;
-    char *raw = nullptr;
-    size_t cap = 0;
-    // "addr perms offset dev inode path"
-    while (!found && ::getline(&raw, &cap, maps) > 0) {
-        const QByteArray line = QByteArray(raw).trimmed();
-        const QList<QByteArray> f = line.split(' ');
-        found = f.size() >= 2 && f.at(1).contains('x')
-                && (line.endsWith(QByteArray(" ") + kCarfishExe)
-                    || line.endsWith(QByteArray(" ") + kCarfishExe + " (deleted)"));
-    }
-    ::free(raw);
-    ::fclose(maps);
-    return found;
 }
 
 QStringList ContactsAdaptor::GetContacts()
@@ -239,14 +174,12 @@ QStringList ContactsHelper::contactsForCaller()
         qWarning() << "carfish-helper: contacts call without a D-Bus context; refusing";
         return QStringList();
     }
-    {
-        uint uid = uint(-1);
-        QString exe;
-        if (!callerIsCarfish(connection(), message().service(), &uid, &exe) && uid != 0) {
-            qWarning() << "carfish-helper: contacts refused for" << (exe.isEmpty() ? QStringLiteral("unknown caller") : exe);
-            sendErrorReply(QDBusError::AccessDenied, QStringLiteral("only Carfish may read contacts"));
-            return QStringList();
-        }
+    uint owner = 0;
+    QString who;
+    if (!deviceUser(&owner, nullptr) || !callerIsCarfish(connection(), message().service(), owner, &who)) {
+        qWarning().noquote() << "carfish-helper: contacts refused for" << (who.isEmpty() ? QStringLiteral("no device user") : who);
+        sendErrorReply(QDBusError::AccessDenied, QStringLiteral("only Carfish may read contacts"));
+        return QStringList();
     }
     return contacts();
 }

@@ -33,6 +33,7 @@ CarScreen::CarScreen(QQmlEngine *engine, QObject *parent)
 
 CarScreen::~CarScreen()
 {
+    m_navBridge->blockSignals(true); // whoever listened may be gone already
     stop();
 }
 
@@ -54,6 +55,7 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
         m_heldBack = false;
         m_frameTimer.start(1000 / qMax(1, fps));
         qCInfo(lcScreen) << "rendering again, same scene, at" << size << fps << "fps";
+        emit started();
         return true;
     }
     stop();
@@ -124,6 +126,7 @@ bool CarScreen::start(const QUrl &qml, const QSize &size, int fps, QString *erro
     m_heldBack = false;
     m_frameTimer.start(1000 / qMax(1, fps));
     qCInfo(lcScreen) << "rendering" << qml << "at" << size << fps << "fps" << m_density << "dpi";
+    emit started();
     return true;
 }
 
@@ -231,6 +234,10 @@ void CarScreen::stop()
     m_suspended = false;
     m_heldBack = false;
     m_frame = QImage();
+    // The route goes with the scene, and its map says nothing on the way out:
+    // the next session would show the car's cluster the last turn of this one.
+    if (m_navBridge->active() || m_navBridge->rerouting())
+        m_navBridge->stop();
     if (m_context && m_surface)
         m_context->makeCurrent(m_surface);
     delete m_overlay;

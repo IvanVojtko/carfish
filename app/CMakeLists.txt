@@ -129,6 +129,7 @@ add_executable(carfish
     src/media/audiosource.cpp
     src/media/aacencoder.cpp
     src/media/mainvolume.cpp
+    src/media/callaudiolog.cpp
     src/media/micreceiver.cpp
     src/media/carscreen.cpp
     src/media/navbridge.cpp
@@ -203,6 +204,7 @@ install(TARGETS carfish-autostartd RUNTIME DESTINATION bin)
 if(NOT DESKTOP_BUILD)
     add_executable(carfish-helper
         helper/helpermain.cpp
+        helper/callercheck.cpp
         helper/contactshelper.cpp)
     target_link_libraries(carfish-helper carfish::system Qt5::Core Qt5::DBus Qt5::Sql)
     install(TARGETS carfish-helper RUNTIME DESTINATION bin)

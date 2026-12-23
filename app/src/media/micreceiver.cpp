@@ -29,6 +29,7 @@ bool MicReceiver::begin(int sampleRate, int channels, const QString &wavPath, QS
                 *error = QStringLiteral("cannot open %1: %2").arg(wavPath, m_file.errorString());
             return false;
         }
+        m_file.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // what was said in the car
         writeWavHeader(0); // placeholder sizes, patched in end()
     }
     m_active = true;
