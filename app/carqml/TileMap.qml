@@ -1333,6 +1333,29 @@ Item {
         }
         return { at: at, d: best < 0 ? 1e9 : Math.sqrt(best) * 111320 }
     }
+    // How far along polyline c a car at this position is: {at, d} like
+    // _segNear(), but where the line passes the place more than once (there
+    // and back on one road, a U-turn) the part that runs the car's way
+    // counts, and of several of those the first. d is 1e9 when none does.
+    function _progressOn(c, lon, lat, from, to) {
+        var heading = _headingNow(), k = Math.cos(lat * Math.PI / 180), i, best = -1
+        var end = Math.min(to, c.length - 1), dist = []
+        for (i = from; i < end; i++) {
+            var dx = (c[i + 1][0] - c[i][0]) * k, dy = c[i + 1][1] - c[i][1]
+            var d = -1
+            if (dx !== 0 || dy !== 0) {
+                var off = heading < 0 ? 0 : Math.abs(Math.atan2(dx, dy) * 180 / Math.PI - heading) % 360
+                if (off > 180) off = 360 - off
+                if (off <= 100) d = _segNear(c, lon, lat, i, i + 1).d
+            }
+            dist.push(d)
+            if (d >= 0 && (best < 0 || d < best)) best = d
+        }
+        if (best >= 0)
+            for (i = 0; i < dist.length; i++)
+                if (dist[i] >= 0 && dist[i] <= best + 10) return { at: from + i, d: dist[i] }
+        return { at: from, d: 1e9 }
+    }
     // The index of the point `m` metres along polyline c.
     function _reachIndex(c, m) {
         var run = 0
@@ -1432,6 +1455,10 @@ Item {
         if (p.latitudeValid && p.longitudeValid && c.length > 1) {
             var lon = p.coordinate.longitude, lat = p.coordinate.latitude
             var seg = _segNear(c, lon, lat, 0, _reachIndex(c, catchUpM || 300))
+            // Further along than that when the answer took long (a weak
+            // connection at speed): look at all of it, or the card would stay
+            // on the first turn, long behind the car.
+            if (seg.d > offRouteM) seg = _progressOn(c, lon, lat, 0, c.length - 1)
             if (seg.d <= offRouteM) {
                 _routeAt = seg.at
                 while (first < rt.steps.length - 1 && rt.steps[first].idx <= seg.at
@@ -1439,7 +1466,7 @@ Item {
                     first++
             }
         }
-        _steps = rt.steps; _curStep = first; _offCount = 0
+        _steps = rt.steps; _curStep = first; _offCount = 0; _passedFixes = 0
         _totalM = Math.round(rt.distance); _totalS = Math.round(rt.duration)
         remainingM = _totalM; remainingS = _totalS
         trafficDelayS = rt.delay
@@ -1487,6 +1514,21 @@ Item {
         navigateTo(QtPositioning.coordinate(centerLat + 0.012, centerLon + 0.02), "Test destination")
     }
 
+    // Whether the car is on the route beyond the current maneuver without
+    // having been seen within 25 m of it: a wide junction, a fast motorway
+    // exit with one fix a second, no GPS in a tunnel. The card would show
+    // that turn for the rest of the trip. Returns the route point reached,
+    // or -1.
+    function _beyondStep(here) {
+        var c = _routeCoords, s = _steps[_curStep]
+        if (c.length < 2 || s.idx === undefined) return -1
+        var from = _curStep > 0 ? _steps[_curStep - 1].idx : 0
+        var p = _progressOn(c, here.longitude, here.latitude, from, Math.max(s.idx, _routeAt) + 100)
+        if (p.d > offRouteM) p = _progressOn(c, here.longitude, here.latitude, from, c.length - 1)
+        return p.d <= offRouteM && p.at >= s.idx ? p.at : -1
+    }
+    property int _passedFixes: 0          // fixes in a row beyond the current maneuver
+
     // Forward-only step tracker + instrument-cluster feed.
     function _updateStep() {
         if (_steps.length === 0) return
@@ -1495,6 +1537,18 @@ Item {
         while (_curStep < _steps.length - 1 && here
                && here.distanceTo(QtPositioning.coordinate(_steps[_curStep].lat, _steps[_curStep].lon)) < 25)
             _curStep++
+        // The same by where the car is on the route; twice in a row, for a
+        // single fix can be anywhere.
+        if (here && _curStep < _steps.length - 1) {
+            var reached = _beyondStep(here)
+            _passedFixes = reached >= 0 ? _passedFixes + 1 : 0
+            if (_passedFixes >= 2) {
+                _passedFixes = 0
+                while (_curStep < _steps.length - 1 && _steps[_curStep].idx <= reached
+                       && here.distanceTo(QtPositioning.coordinate(_steps[_curStep].lat, _steps[_curStep].lon)) > 25)
+                    _curStep++
+            }
+        }
         var s = _steps[_curStep]
         maneuverDir = s.dir
         nextInstruction = s.text

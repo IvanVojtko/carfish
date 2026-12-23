@@ -29,10 +29,9 @@ public:
     QStringList contacts();
 };
 
-// D-Bus face (interface org.carfish.Contacts1). Only the Carfish app (or
-// root) may read the address book: the bus policy lets any local user call the
-// helper, and the contacts DB is otherwise readable only by the 'privileged'
-// group, so the caller's executable is checked (contactsForCaller).
+// D-Bus face (interface org.carfish.Contacts1). Only the Carfish app of the
+// phone's owner (or root) may read the address book, which is otherwise
+// readable only by the 'privileged' group (contactsForCaller, callercheck.h).
 class ContactsAdaptor : public QDBusAbstractAdaptor
 {
     Q_OBJECT

@@ -4,6 +4,49 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### Changes
+- **The route survives a dropped connection.** When the link to the car drops
+  and Carfish reconnects, over WiFi or USB, the car screen comes back as it
+  was, with the route still running. Before, it started afresh and the route
+  was gone. If the car stays away for three minutes the car screen is closed,
+  and with it the GPS.
+- **The voice button no longer opens the car's microphone.** Nothing uses it
+  yet, and every press recorded the cabin to a file in the home folder until
+  the next press. The recording is still there for testing
+  (`recordMicrophone=true` in the settings file), for 30 seconds at most. An
+  old `~/carfish-mic.wav` can be deleted.
+
+- **Calls: music stays paused, and the log says where the call's sound went.** A
+  player is paused for a call even when the phone or the car silenced it
+  first, so it no longer runs on unheard, and music is not moved between
+  outputs while a call is up. During a call `carfish.log` notes the phone's
+  audio route, the car's Bluetooth audio and whether PulseAudio was
+  restarted, to find out why a call came out of the phone instead of the
+  car. No numbers or names; Bluetooth addresses are in it.
+
+### Fixes
+- **Closing Carfish while music plays** no longer leaves the phone silent.
+- **AAC sound** for cars that ask for it could not start; it now does.
+- **A connection that broke while the picture was up** could crash Carfish.
+- After a drive that changed from wireless to the cable, Carfish no longer
+  starts wireless again for a car that has gone.
+- **Wireless: a car that drives off is noticed** after about 15 seconds. The
+  session used to go on for up to a quarter of an hour, and Carfish did not
+  reconnect in that time.
+- **The turn card no longer sticks on a turn already passed.** It moved on only
+  when a GPS position fell within 25 m of the turn, which a fast exit, a wide
+  junction or a tunnel could miss.
+- **The car's instrument cluster no longer shows a turn of the last drive** when
+  a new session starts.
+- **A media player or PulseAudio that hangs no longer freezes the car screen.**
+- After a wireless drop a running game stops, and the car has to report
+  "parked" again before one can be started.
+- **The root helper serves only Carfish.** Other programs and other users of
+  the phone can no longer ask it to change the WiFi or USB setup, and it no
+  longer keeps its working files in `/tmp`.
+
 ## 1.0.0-rc2 (2026-12-22)
 
 The second release candidate for 1.0.0: video that stalled at 2 frames a

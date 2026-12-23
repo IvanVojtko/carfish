@@ -71,9 +71,12 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
 - **Audio** — captures the phone's active playback (PulseAudio sink monitor) and
   streams it as 48 kHz stereo media audio, following whichever app is actually
   playing.
-- **Microphone** — receives the car's microphone channel (for voice/telephony).
+- **Microphone** — the car's microphone channel is supported, but nothing uses it
+  yet, so the voice button leaves the microphone closed. For testing, set
+  `recordMicrophone=true` in Carfish's settings file: the button then records
+  up to 30 seconds to `~/carfish-mic.wav`.
 - **Touch & buttons** — car touch events map onto the UI; steering-wheel / media
-  keys drive playback and voice.
+  keys drive playback.
 - **Car dashboard** (`app/carqml/`) — built from Sailfish Silica components,
   in the colours of the phone's ambience: a navigation rail, the map under
   glass cards, a now-playing panel, an app launcher and a dialer; reflows
@@ -354,9 +357,9 @@ app/external/carfish-lib   the protocol + USB/wireless library (git submodule)
 - No Google (or any third-party) key material is bundled or extracted; the app
   uses only certificate/key files you provide.
 - The root helper does three fixed jobs (car Wi‑Fi + routing, the USB gadget
-  switch, reading contacts) and exposes no general privilege. Contacts go only
-  to the Carfish executable: the helper checks the caller and refuses anyone
-  else.
+  switch, reading contacts) and exposes no general privilege. It serves
+  only the Carfish executable, run by the phone's primary user (and root):
+  the helper checks every caller and refuses anyone else.
 - Map tiles, search, speed limits and routing go to the servers you configure
   (OpenStreetMap, Nominatim and OSRM by default). Nothing goes to TomTom
   unless you add a key; with one, the traffic layer asks it for the area on

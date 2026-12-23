@@ -1,5 +1,7 @@
+#include "callercheck.h"
 #include "contactshelper.h"
 
+#include <carfish/system/callercheck.h>
 #include <carfish/system/mirrorlinkgadget.h>
 #include <carfish/system/usbgadget.h>
 #include <carfish/system/wifihelper.h>
@@ -7,6 +9,7 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusError>
+#include <QDBusMessage>
 #include <QDebug>
 #include <QProcess>
 #include <QRegularExpression>
@@ -48,6 +51,13 @@ static void allowMirrorLinkDhcp(carfish::MirrorLinkGadget *gadget, const QString
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
+
+    // For every method of the library's interfaces below; the contacts one
+    // asks the same question itself.
+    carfish::setCallerCheck([](const QDBusConnection &bus, const QDBusMessage &call, QString *who) {
+        uint owner = 0;
+        return deviceUser(&owner, nullptr) && callerIsCarfish(bus, call.service(), owner, who);
+    });
 
     carfish::WifiHelper helper;
     new carfish::WifiHelperAdaptor(&helper); // parented to helper; exports org.carfish.Helper1

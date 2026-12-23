@@ -262,6 +262,8 @@ public:
     QObject *navBridge() const; // NavBridge*; defined in the .cpp (complete type)
 
 signals:
+    // start() succeeded: a new scene, or the suspended one shown again.
+    void started();
     // A frame, top row first (stills, MirrorLink).
     void frameReady(const QImage &rgba);
     // The same frame as it comes off the GPU: RGBX, bottom row first. For a

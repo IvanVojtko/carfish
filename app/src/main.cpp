@@ -2,6 +2,7 @@
 #include "carfish_version.h"
 #include "crashlog.h"
 #include "games/doomview.h"
+#include "media/audiosource.h"
 
 #include <QCommandLineParser>
 #include <QDBusConnection>
@@ -111,7 +112,10 @@ static int runHeadless(QGuiApplication &app)
         if (!controller.running())
             app.exit(1);
     });
-    return app.exec();
+    const int ret = app.exec();
+    controller.stop();
+    AudioSource::finishPending(); // as in main()
+    return ret;
 }
 
 int main(int argc, char *argv[])
@@ -167,6 +171,10 @@ int main(int argc, char *argv[])
     crashlog::setStage("ending the session");
     session.unregisterObject(QStringLiteral("/org/carfish/App"));
     controller.stop();
+    // Closed while music played to the car: its streams go back to the phone's
+    // own output now. The timer for that can't fire any more, and they stayed
+    // on the silent capture sink, so the phone played without sound.
+    AudioSource::finishPending();
     crashlog::setStage("closing the phone UI");
     view.reset();
     crashlog::setStage("deleting the controller");

@@ -35,22 +35,29 @@ bool AacEncoder::start(int sampleRate, int channels, QString *error)
     m_pushFailed = false;
     // appsrc gets the gated PCM chunks from AudioSource; avenc_aac returns one
     // raw AAC frame per buffer (its caps carry the AudioSpecificConfig, which
-    // the session builds itself from the rate and channel count).
+    // the session builds itself from the rate and channel count). The encoder
+    // takes float samples only (F32LE), hence the audioconvert: without it the
+    // two never linked and the car got no audio at all.
     const QString desc = QStringLiteral(
         "appsrc name=src is-live=true format=time do-timestamp=false "
         "caps=audio/x-raw,format=S16LE,layout=interleaved,rate=%1,channels=%2 "
+        "! audioconvert "
         "! avenc_aac bitrate=%3 "
         "! audio/mpeg,mpegversion=4,stream-format=raw "
         "! appsink name=sink sync=false max-buffers=100 drop=false")
             .arg(sampleRate).arg(channels).arg(kBitrate);
     GError *err = nullptr;
     m_pipeline = gst_parse_launch(desc.toUtf8().constData(), &err);
-    if (!m_pipeline) {
+    // An error with a pipeline is one whose elements could not be linked: it
+    // would start, take no audio and give none.
+    if (!m_pipeline || err) {
         *error = QStringLiteral("AAC encoder: %1").arg(QString::fromUtf8(err ? err->message : "gst_parse_launch failed"));
         g_clear_error(&err);
+        if (m_pipeline)
+            gst_object_unref(m_pipeline);
+        m_pipeline = nullptr;
         return false;
     }
-    g_clear_error(&err); // parsed, maybe with a warning
     m_src = gst_bin_get_by_name(GST_BIN(m_pipeline), "src");
     GstElement *sink = gst_bin_get_by_name(GST_BIN(m_pipeline), "sink");
     GstAppSinkCallbacks cb = {};
