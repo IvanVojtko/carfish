@@ -4,6 +4,14 @@ project(carfish C CXX) # C needed so CMAKE_C_COMPILER drives openh264's NEON asm
 set(CMAKE_CXX_STANDARD 17) # protobuf >= 22 / abseil
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The RPM's %cmake names no build type, and without one NDEBUG is not defined:
+# protobuf then compiles in a debug hook in thread-local storage, which crashes
+# on some phones (see cmake/CheckNoTls.cmake). Release, not RelWithDebInfo: that
+# one turns on QML debugging below, and %cmake passes -O2 -g by itself.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 # Keep the build machine's paths (and with them its user name) out of the
 # binaries: __FILE__ in the generated protobuf code and in assertions would
 # otherwise carry the absolute source and build directories.
@@ -178,6 +186,13 @@ target_link_libraries(carfish
     ${CMAKE_DL_LIBS}
     ${SAILFISH_LDFLAGS}
 )
+if(NOT DESKTOP_BUILD)
+    add_custom_command(TARGET carfish POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DREADELF=${CMAKE_READELF} -DBINARY=$<TARGET_FILE:carfish>
+                -P ${CMAKE_SOURCE_DIR}/cmake/CheckNoTls.cmake
+        COMMENT "Checking that carfish has no thread-local storage"
+        VERBATIM)
+endif()
 
 # Desktop-only: an interactive preview of the projected car UI on a computer.
 if(DESKTOP_BUILD)

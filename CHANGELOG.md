@@ -4,6 +4,15 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### Fixes
+- **No more crash on connecting on some phones** (#4). Carfish could close by
+  itself just as the car opened its input channel, every time and before
+  anything showed on the car's screen. A debugging aid of the protobuf library
+  was built into Carfish and shared a few bytes of memory with the phone's
+  graphics driver. It is no longer built in.
+
 ## 1.0.0-rc3 (2026-12-23)
 
 The third release candidate for 1.0.0: a dropped connection no longer loses
