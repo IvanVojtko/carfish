@@ -245,7 +245,8 @@ Item {
             log("DONE"); return
         }
         if (scene.plan[scene.step] === "taps") {
-            // from a clean start: no call left over from a still before
+            // from a clean start: no call or petrol car left over from a still before
+            carScreen.setEnergySource(true, false)
             if (phoneBook.hasCall) phoneBook.hangup()
             main.searching = false; main.showQueue = false
             scene.tapAt = -1; tapper.start(); return
@@ -370,6 +371,15 @@ Item {
                                                    : !main.mapExpanded } },
         { name: "route: the map again", act: function() { tapItem("rail-maps") },
           ok: function() { return main.mapExpanded } },
+        // the trip's third button: chargers for an electric car, else petrol
+        { name: "route: chargers", ticks: 2, act: function() { tapItem("trip-stations") },
+          ok: function() { return main.searching && main.nearby === "charging" } },
+        { name: "route: back from them", ticks: 2, act: function() { main.searching = false; carScreen.setEnergySource(false, true) },
+          ok: function() { return main.nearby === "" && main.stationKind === "fuel" && !main.mayCharge } },
+        { name: "route: petrol stations", ticks: 2, act: function() { tapItem("trip-stations") },
+          ok: function() { return main.searching && main.nearby === "fuel" } },
+        { name: "route: a car that does not say", ticks: 2, act: function() { main.searching = false; carScreen.setEnergySource(false, false) },
+          ok: function() { return main.stationKind === "fuel" && main.mayCharge } },
         { name: "route: overview", act: function() { tapItem("overview") },
           ok: function() { return scene.map.panned && scene.map._flatView } },
         { name: "route: back to the car", act: function() { tapItem("recenter") },
@@ -512,7 +522,9 @@ Item {
     // (CarMain's own state and functions), plus the sample backends.
     function apply(st) {
         main.searching = false; main.searchText = ""; main.showQueue = false
-        main.chargerMode = false; main.pickPlace = ""
+        main.nearby = ""; main.pickPlace = ""
+        // an electric car, but for the states of a petrol one
+        carScreen.setEnergySource(!/-petrol$/.test(st), /-petrol$/.test(st))
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
         scene.restoreStep()
@@ -566,7 +578,10 @@ Item {
             main.openApp("maps"); main.openSearch()
             main.searchText = "kamp"; scene.map.search("kamp")
         }
-        else if (st === "chargers") { main.openApp("maps"); main.openChargers() }
+        // stations nearby: chargers, or what the trip's button gives a petrol car
+        else if (st === "stations" || st === "stations-petrol") { main.openApp("maps"); main.openStations(main.stationKind) }
+        else if (st === "search-petrol") { main.openApp("maps"); main.openSearch() }
+        else if (st === "nav-petrol" || st === "stop-petrol") { main.openApp("maps"); startRoute() }
         else if (st === "queue") { main.openApp("media"); main.showQueue = true }
         else if (st === "apps") main.openApp("apps")
         else if (st === "settings" || st === "settings-menubar" || st === "settings-traffic") main.openApp("settings")
@@ -609,6 +624,9 @@ Item {
             scene.map.fasterRoute = null
             scene.cutRouter()
             scene.map.navigateVia(QtPositioning.coordinate(60.1850, 24.9200), "Charging station, Mannerheimintie")
+        } else if (st === "stop-petrol") {
+            scene.map.fasterRoute = null
+            scene.map.navigateVia(QtPositioning.coordinate(60.1850, 24.9200), "Petrol station, Mannerheimintie", "fuel")
         } else if (st === "roundabout") {
             // the next maneuver as a roundabout, third exit, leaving to the left
             scene.map.fasterRoute = null

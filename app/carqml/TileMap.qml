@@ -656,73 +656,94 @@ Item {
         })
     }
 
-    // --- EV charging stations nearby (OpenStreetMap via Nominatim; no key) ---
+    // --- charging or petrol stations nearby (OpenStreetMap via Nominatim; no key) ---
     // [{address:{text}, sub, coordinate, _dist, kw}], nearest first. Nominatim
     // returns at most 40 hits per box in no distance order, so look ~5 km around
-    // first and widen to chargerRadiusKm only when that finds few. (Overpass
+    // first and widen to stationRadiusKm only when that finds few. (Overpass
     // would be the natural API, but its public servers routinely take 40 s+.)
-    property var chargerModel: []
-    property bool chargerSearching: false
-    readonly property int chargerRadiusKm: 25
-    property var _chargerHere: null
-    property var _chargerSeen: ({})
-    function findChargers() {
-        _chargerHere = hereCoord()
-        chargerModel = []
-        _chargerSeen = {}
-        chargerSearching = true
-        _chargerQuery(5)
+    property var stationModel: []
+    property bool stationSearching: false
+    readonly property int stationRadiusKm: 25
+    property string _stationKind: "charging"   // or "fuel"
+    property int _stationGen: 0                // an answer to an older search is dropped
+    property var _stationHere: null
+    property var _stationSeen: ({})
+    function findStations(kind) {
+        ++_stationGen
+        stationWiden.stop()
+        _stationKind = kind
+        _stationHere = hereCoord()
+        stationModel = []
+        _stationSeen = {}
+        stationSearching = true
+        _stationQuery(5)
     }
     Timer {   // Nominatim usage policy: at most one request per second
-        id: chargerWiden; interval: 1100
-        onTriggered: _chargerQuery(chargerRadiusKm)
+        id: stationWiden; interval: 1100
+        onTriggered: _stationQuery(stationRadiusKm)
     }
-    function _chargerQuery(km) {
-        var here = _chargerHere
+    function _stationQuery(km) {
+        var here = _stationHere, gen = _stationGen, fuel = _stationKind === "fuel"
+        var amenity = fuel ? "fuel" : "charging_station"
         var dLat = km / 111.0, dLon = km / (111.0 * Math.max(0.2, Math.cos(here.latitude * Math.PI / 180)))
         var vb = (here.longitude - dLon).toFixed(4) + "," + (here.latitude + dLat).toFixed(4) + ","
                + (here.longitude + dLon).toFixed(4) + "," + (here.latitude - dLat).toFixed(4)
         var url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=40&bounded=1"
-                + "&extratags=1&amenity=charging_station&viewbox=" + vb
+                + "&extratags=1&amenity=" + amenity + "&viewbox=" + vb
         var xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return
-            var out = chargerModel.slice(0)
+            if (xhr.readyState !== XMLHttpRequest.DONE || gen !== _stationGen) return
+            var out = stationModel.slice(0)
             if (xhr.status === 200) {
                 try {
                     var arr = JSON.parse(xhr.responseText)
                     for (var i = 0; i < arr.length; i++) {
                         var r = arr[i], key = r.osm_type + r.osm_id
-                        if (_chargerSeen[key]) continue
-                        _chargerSeen[key] = true
+                        if (_stationSeen[key]) continue
+                        _stationSeen[key] = true
                         var t = r.extratags || {}
+                        // The word finds names as well (a bar called "Fuel"),
+                        // and companies have pumps of their own.
+                        if (fuel && (r.type !== "fuel" || t.access === "private" || t.access === "no")) continue
                         var c = QtPositioning.coordinate(parseFloat(r.lat), parseFloat(r.lon))
-                        var who = t.operator || t.network || t.brand || ""
-                        var title = r.name || who || "Charging station"
-                        var kw = _chargerKw(t), bits = []
-                        if (kw > 0) bits.push((kw >= 10 ? Math.round(kw) : kw.toFixed(1)) + " kW")
-                        if (t.capacity) bits.push(t.capacity + (t.capacity === "1" ? " point" : " points"))
-                        if (who && who !== title) bits.push(who)
-                        // No details at all: show where it is (street, area).
-                        if (!bits.length && r.display_name)
-                            bits.push(r.display_name.split(",").slice(r.name ? 1 : 0, 3).join(",").trim())
-                        out.push({ address: { text: title }, sub: bits.join(" · "), coordinate: c,
-                                   _dist: here.distanceTo(c), kw: kw })
+                        var title = r.name || (fuel && t.brand) || t.operator || t.network || t.brand
+                                    || (fuel ? "Petrol station" : "Charging station")
+                        out.push({ address: { text: title }, sub: fuel ? _fuelSub(r, t, title) : _chargerSub(r, t, title),
+                                   coordinate: c, _dist: here.distanceTo(c), kw: fuel ? 0 : _chargerKw(t) })
                     }
-                } catch (err) { mlog("chargers parse err " + err) }
+                } catch (err) { mlog("stations parse err " + err) }
             } else {
-                mlog("chargers http " + xhr.status)
+                mlog("stations http " + xhr.status)
             }
             out.sort(function(a, b) { return a._dist - b._dist })
-            chargerModel = out.slice(0, 30)
-            if (km < chargerRadiusKm && out.length < 8) {
-                chargerWiden.start()
+            stationModel = out.slice(0, 30)
+            if (km < stationRadiusKm && out.length < 8) {
+                stationWiden.start()
             } else {
-                chargerSearching = false
-                mlog("chargers within " + km + " km: " + out.length)
+                stationSearching = false
+                mlog((fuel ? "petrol stations" : "chargers") + " within " + km + " km: " + out.length)
             }
         }
         xhr.open("GET", url); xhr.send()
+    }
+    // Street and area of a hit, without its name.
+    function _stationWhere(r) {
+        return (r.display_name || "").split(",").slice(r.name ? 1 : 0, 3).join(",").trim()
+    }
+    function _chargerSub(r, t, title) {
+        var who = t.operator || t.network || t.brand || "", kw = _chargerKw(t), bits = []
+        if (kw > 0) bits.push((kw >= 10 ? Math.round(kw) : kw.toFixed(1)) + " kW")
+        if (t.capacity) bits.push(t.capacity + (t.capacity === "1" ? " point" : " points"))
+        if (who && who !== title) bits.push(who)
+        return bits.join(" · ") || _stationWhere(r)     // no details at all: where it is
+    }
+    function _fuelSub(r, t, title) {
+        var bits = []
+        if (t.brand && title.toLowerCase().indexOf(t.brand.toLowerCase()) < 0) bits.push(t.brand)
+        if (t.opening_hours === "24/7") bits.push("24/7")
+        var where = _stationWhere(r)
+        if (where) bits.push(where)
+        return bits.join(" · ")
     }
     // Highest charging power (kW) from the OSM tags: socket:<type>:output or
     // charging_station:output, e.g. "150 kW", "11+22kW", "22 kW;50 kW", "11000 W".
@@ -740,13 +761,14 @@ Item {
         return best
     }
 
-    // Charging stop: navigateVia() routes to a charger while remembering the
+    // A stop on the way: navigateVia() routes to a station while remembering the
     // trip's real destination in finalDest. When that leg ends (arrival or
     // stopped by hand) it moves to resumeDest, which CarMain offers as
     // "Continue to …" until tapped or dismissed. Any other navigateTo drops it.
-    property var finalDest: null      // {coord, label} while heading to a charger
-    property var resumeDest: null     // {coord, label} after the charger leg ended
-    function navigateVia(coord, label) { _requestTrip(coord, label, true) }
+    property var finalDest: null      // {coord, label} while heading to the stop
+    property var resumeDest: null     // {coord, label} after the leg to the stop ended
+    property string stopKind: "charging"   // what the stop is for: "charging" or "fuel"
+    function navigateVia(coord, label, kind) { _requestTrip(coord, label, true, kind) }
     function resumeTrip() {
         var r = resumeDest
         if (r) _requestTrip(r.coord, r.label, false)
@@ -767,7 +789,7 @@ Item {
         onTriggered: tm.tripFailed = false
     }
     function _dropTripRequest() { ++_tripGen; tripBusy = false; tripFailed = false }
-    function _requestTrip(coord, label, via) {
+    function _requestTrip(coord, label, via, kind) {
         if (!coord || !coord.isValid) return
         _dropPreview()
         pin = null
@@ -787,6 +809,7 @@ Item {
             finalDest = !via ? null
                       : finalDest || ((navigating && _destCoord)
                                       ? { coord: _destCoord, label: destinationLabel } : null)
+            if (via) stopKind = kind || "charging"
             resumeDest = null
             destinationLabel = label || ""
             _destCoord = dest

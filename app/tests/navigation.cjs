@@ -364,6 +364,66 @@ test("a reroute of the old trip that comes late does not replace the new one", (
     check("route", [t.destinationLabel, Math.round(t._routeCoords.at(-1)[1] * m)], ["charger", 500]);
 });
 
+test("the stop knows what it is for, also once it is over", () => {
+    const t = trip();
+    t.stopKind = "charging";
+    t.navigateVia(at(500, 500), "pump", "fuel");
+    check("asked", t.stopKind, "charging");          // the stop driven to is still the old one
+    t.asked[0]([route([[0, 0], [500, 500]], [0, 1])]);
+    t.clearRoute();
+    check("after it", [t.stopKind, t.resumeDest.label], ["fuel", "there"]);
+});
+
+// ------------------------------------------------------- stations nearby
+
+function stations() {
+    const t = map();
+    t.sentAll = [];
+    t.XMLHttpRequest = class {
+        open(a, url) { this.url = url; t.sentAll.push(this); }
+        send() {}
+        answer(list) { this.readyState = 4; this.status = 200; this.responseText = JSON.stringify(list); this.onreadystatechange(); }
+    };
+    t.XMLHttpRequest.DONE = 4;
+    t.hereCoord = () => at(0, 0);
+    Object.assign(t, { stationModel: [], stationSearching: false, stationRadiusKm: 25, _stationKind: "charging",
+                       _stationGen: 0, _stationHere: null, _stationSeen: {},
+                       stationWiden: { on: false, start() { this.on = true; }, stop() { this.on = false; } } });
+    return t;
+}
+const hit = (id, x, type, name, tags = {}) => ({ osm_type: "node", osm_id: id, lat: "0", lon: String(x / m), type, name,
+    display_name: (name ? name + ", " : "") + "1, High Street, Old Town, City", extratags: tags });
+const listed = t => t.stationModel.map(s => [s.address.text, s.sub]);
+
+test("petrol stations: nearest first, no bars and no private pumps", () => {
+    const t = stations();
+    t.findStations("fuel");
+    check("asked for", /[&]amenity=fuel&/.test(t.sentAll[0].url), true);
+    t.sentAll[0].answer([
+        hit(1, 900, "fuel", "Shell", { brand: "Shell", opening_hours: "24/7" }),
+        hit(2, 300, "fuel", "", { brand: "Neste" }),
+        hit(3, 100, "bar", "Fuel"), hit(4, 200, "fuel", "Depot", { access: "private" }),
+        hit(5, 1200, "fuel", "Corner Garage", { brand: "OMV" })]);
+    check("list", listed(t), [["Neste", "1, High Street, Old Town"], ["Shell", "24/7 · 1, High Street"],
+                              ["Corner Garage", "OMV · 1, High Street"]]);
+    check("few: looks further", [t.stationSearching, t.stationWiden.on], [true, true]);
+});
+test("chargers: power and points as before", () => {
+    const t = stations();
+    t.findStations("charging");
+    check("asked for", /[&]amenity=charging_station&/.test(t.sentAll[0].url), true);
+    t.sentAll[0].answer([hit(1, 100, "charging_station", "", { operator: "Grid", capacity: "4", "socket:type2:output": "22 kW" }),
+                         hit(2, 200, "charging_station", "")]);
+    check("list", listed(t), [["Grid", "22 kW · 4 points"], ["Charging station", "1, High Street, Old Town"]]);
+});
+test("a late answer to the search before is not mixed in", () => {
+    const t = stations();
+    t.findStations("charging"); t.findStations("fuel");
+    t.sentAll[1].answer([hit(1, 100, "fuel", "Shell")]);
+    t.sentAll[0].answer([hit(2, 50, "charging_station", "Grid")]);
+    check("list", t.stationModel.map(s => s.address.text), ["Shell"]);
+});
+
 // ----------------------------------------------------------------- the log
 
 test("the log names no place", () => {

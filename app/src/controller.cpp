@@ -1659,6 +1659,9 @@ void Controller::startSession(carfish::Transport *transport)
     connect(m_games, &DoomGame::pausedChanged, m_session.data(), gameAudio);
     gameAudio();
 
+    // What the car runs on -> chargers or petrol stations on the map.
+    connect(m_session.data(), &carfish::Session::energySource,
+            m_screen, &CarScreen::setEnergySource);
     // Car fuel/energy level (EV battery + range) -> the map UI, for a
     // battery-at-arrival estimate alongside the ETA.
     connect(m_session.data(), &carfish::Session::energyStatus, m_screen,

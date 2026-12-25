@@ -493,6 +493,16 @@ void CarScreen::setLastFix(const QPointF &fix)
     emit lastFixChanged();
 }
 
+void CarScreen::setEnergySource(bool electric, bool combustion)
+{
+    const bool evOnly = electric && !combustion, fuelOnly = combustion && !electric;
+    if (m_evElectric == evOnly && m_fuelOnly == fuelOnly)
+        return;
+    m_evElectric = evOnly;
+    m_fuelOnly = fuelOnly;
+    emit energyChanged();
+}
+
 void CarScreen::setEnergy(int levelPct, int rangeKm, bool electric, bool low)
 {
     if (m_evLevel == levelPct && m_evRange == rangeKm

@@ -665,19 +665,21 @@ Item {
             x: Theme.paddingMedium
             y: tripInfo.y + tripInfo.height
             Repeater {
-                // end the route, add a stop / change it, find chargers
-                model: [ "clear", "search", "charging" ]
+                // end the route, add a stop / change it, find chargers or
+                // petrol stations (whichever the car needs)
+                model: [ "clear", "search", "stations" ]
                 // Full-size targets, well apart: ending the route by a
                 // near miss on the button beside it would cost the route.
                 IconButton {
                     objectName: "trip-" + modelData
                     width: Theme.itemSizeMedium; height: Theme.itemSizeSmall
-                    icon.source: "image://theme/icon-m-" + modelData
+                    icon.source: modelData === "stations" ? chrome.car.stationIcon(chrome.car.stationKind)
+                                                          : "image://theme/icon-m-" + modelData
                     icon.width: Theme.iconSizeMedium; icon.height: icon.width
                     onClicked: {
                         if (modelData === "clear") { if (chrome.map) chrome.map.clearRoute() }
                         else if (modelData === "search") chrome.car.openSearch()
-                        else chrome.car.openChargers()
+                        else chrome.car.openStations(chrome.car.stationKind)
                     }
                 }
             }
@@ -697,7 +699,7 @@ Item {
         y: tripCard.y - height - Theme.paddingMedium
         height: chrome.noteH
         width: Math.min(chrome.cardMaxW, lowBattRow.width + Theme.paddingLarge * 2)
-        onClicked: chrome.car.openChargers()
+        onClicked: chrome.car.openStations("charging")
         Rectangle {
             anchors.fill: parent; radius: chrome.cardRadius
             color: lowBattCard.pressed ? Qt.darker(chrome.car.danger, 1.15) : chrome.car.danger
@@ -778,7 +780,7 @@ Item {
         }
     }
 
-    // Heading to a charging stop: say where the trip continues afterwards.
+    // Heading to a charging or petrol stop: say where the trip continues afterwards.
     Rectangle {
         id: stopCard
         visible: chrome.trip && chrome.map !== null && !!chrome.map.finalDest
@@ -796,19 +798,19 @@ Item {
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Theme.iconSizeSmallPlus; height: width
-                source: "image://theme/icon-m-charging"
+                source: chrome.car && chrome.map ? chrome.car.stationIcon(chrome.map.stopKind) : ""
                 highlighted: true
             }
             Label {
                 anchors.verticalCenter: parent.verticalCenter
                 font.pixelSize: Theme.fontSizeSmall
-                text: "Charging stop  ·  then "
+                text: (chrome.car && chrome.map ? chrome.car.stationText[chrome.map.stopKind].stop : "") + "  ·  then "
                       + (chrome.map && chrome.map.finalDest ? chrome.car.splitLabel(chrome.map.finalDest.label).title : "")
             }
         }
     }
 
-    // A charging stop picked during a trip, or the trip continued after it:
+    // A stop picked during a trip, or the trip continued after it:
     // its route is on its way, or there is none. Above whatever is there.
     MouseArea {
         id: requestCard
@@ -845,7 +847,7 @@ Item {
         }
     }
 
-    // After a charging stop: one tap continues to the original destination.
+    // After the stop: one tap continues to the original destination.
     MouseArea {
         id: resumeCard
         visible: !chrome.nav && !chrome.previewing && !chrome.pinned
@@ -871,7 +873,7 @@ Item {
             }
             Label {
                 color: palette.secondaryColor; font.pixelSize: Theme.fontSizeExtraSmall
-                text: "After charging · tap to start"
+                text: (chrome.car && chrome.map ? chrome.car.stationText[chrome.map.stopKind].after : "") + " · tap to start"
             }
         }
         IconButton {   // dismiss

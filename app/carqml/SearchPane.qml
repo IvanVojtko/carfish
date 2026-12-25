@@ -3,7 +3,7 @@ import Sailfish.Silica 1.0
 
 // Destination search: the query line, saved places or results, and the
 // on-screen keyboard (usable while moving, so a passenger can enter a
-// destination). Also lists EV charging stations (car.chargerMode) and picks
+// destination). Also lists charging or petrol stations (car.nearby) and picks
 // the Home / Work places (car.pickPlace).
 CarPane {
     id: pane
@@ -23,7 +23,7 @@ CarPane {
     // side, the list has the rest, and both stay up.
     readonly property bool beside: width >= Theme.itemSizeHuge * 7 && height < Theme.itemSizeSmall * 10
     readonly property bool mirrored: !!pane.car && pane.car.rhd
-    readonly property bool kbShown: !pane.car.chargerMode
+    readonly property bool kbShown: pane.car.nearby === ""
                                     && (beside || (!kbHidden && (kbForced || pane.car.searchText.length > 0
                                                                  || pane.car.pickPlace !== "" || !pane.car.havePlaces)))
     // The list beside the keyboard, or above it.
@@ -55,14 +55,14 @@ CarPane {
             anchors { left: parent.left; right: cancelBtn.left; rightMargin: Theme.paddingLarge }
             height: parent.height
             _screenMargin: 0
-            enabled: !pane.car.chargerMode
+            enabled: pane.car.nearby === ""
             onClicked: { pane.kbForced = true; pane.kbHidden = false }
             Icon {
                 id: queryIcon
                 x: Theme.horizontalPageMargin
                 anchors.verticalCenter: parent.verticalCenter
                 width: Theme.iconSizeMedium * 0.8; height: width
-                source: "image://theme/" + (pane.car.chargerMode ? "icon-m-charging" : "icon-m-search")
+                source: pane.car.nearby ? pane.car.stationIcon(pane.car.nearby) : "image://theme/icon-m-search"
                 highlighted: true
             }
             Label {
@@ -75,11 +75,11 @@ CarPane {
                 horizontalAlignment: pane.car.searchText.length > 0 && implicitWidth > width ? Text.AlignRight
                                                                                              : Text.AlignLeft
                 truncationMode: TruncationMode.Fade
-                readonly property bool typed: pane.car.searchText.length > 0 || pane.car.chargerMode
+                readonly property bool typed: pane.car.searchText.length > 0 || pane.car.nearby !== ""
                 color: typed ? palette.primaryColor : palette.secondaryColor
                 font.pixelSize: Theme.fontSizeLarge
                 font.family: Theme.fontFamilyHeading
-                text: pane.car.chargerMode ? "Charging stations nearby"
+                text: pane.car.nearby ? pane.car.stationText[pane.car.nearby].title
                       : pane.car.searchText.length ? pane.car.searchText
                       : pane.car.pickPlace === "home" ? "Search for your home address"
                       : pane.car.pickPlace === "work" ? "Search for your work address"
@@ -105,7 +105,7 @@ CarPane {
             onClicked: {
                 pane.car.searchText = ""
                 if (pane.car.pickPlace) pane.car.pickPlace = ""   // back to the places list
-                else if (pane.car.chargerMode) pane.car.chargerMode = false
+                else if (pane.car.nearby) pane.car.nearby = ""
                 else pane.car.searching = false
             }
         }
@@ -177,7 +177,7 @@ CarPane {
     // --- saved places (shown until the user types): Home, Work, recents ---
     SilicaListView {
         id: placesList
-        visible: pane.car.havePlaces && pane.car.searchText.length < 2 && !pane.car.pickPlace && !pane.car.chargerMode
+        visible: pane.car.havePlaces && pane.car.searchText.length < 2 && !pane.car.pickPlace && !pane.car.nearby
         x: pane.listX; y: queryRow.height; width: pane.listW; height: pane.listH
         clip: true
         model: {
@@ -185,8 +185,11 @@ CarPane {
             var pl = carScreen.places, out = []
             out.push({ kind: "home", icon: "icon-m-home", title: "Home", place: pl.home || null })
             out.push({ kind: "work", icon: "icon-m-company", title: "Work", place: pl.work || null })
-            if (carScreen.evElectric)
-                out.push({ kind: "chargers", icon: "icon-m-charging", title: "Charging stations nearby", place: null })
+            // What the car runs on; both when it may take either.
+            var kinds = pane.car.stationKind === "charging" ? ["charging"]
+                      : pane.car.mayCharge ? ["fuel", "charging"] : ["fuel"]
+            for (var k = 0; k < kinds.length; k++)
+                out.push({ kind: "stations", stations: kinds[k], title: pane.car.stationText[kinds[k]].title, place: null })
             var rec = carScreen.recentPlaces || []
             for (var i = 0; i < rec.length; i++)
                 out.push({ kind: "recent", icon: "icon-m-history", index: i, place: rec[i],
@@ -198,21 +201,22 @@ CarPane {
             sourceComponent: placeRow
             readonly property bool saved: modelData.place !== null
             onLoaded: {
-                item.iconSource = "image://theme/" + modelData.icon
+                item.iconSource = modelData.kind === "stations" ? pane.car.stationIcon(modelData.stations)
+                                : "image://theme/" + modelData.icon
                 item.iconHighlighted = modelData.kind !== "recent"
                 item.title = modelData.title
-                item.strong = modelData.kind === "recent" || modelData.kind === "chargers" || saved
+                item.strong = modelData.kind === "recent" || modelData.kind === "stations" || saved
                 item.sub = modelData.kind === "recent" ? pane.car.splitLabel(modelData.place.label).sub
-                         : modelData.kind === "chargers" ? "From OpenStreetMap, within 25 km"
+                         : modelData.kind === "stations" ? "From OpenStreetMap, within 25 km"
                          : (saved ? modelData.place.label : "Tap to set")
                 item.clicked.connect(function() {
-                    if (modelData.kind === "chargers") pane.car.openChargers()
+                    if (modelData.kind === "stations") pane.car.openStations(modelData.stations)
                     else if (saved) pane.car.goToPlace(modelData.place, modelData.kind === "recent")
                     else pane.car.pickPlace = modelData.kind     // Home/Work not set yet: pick it
                 })
                 // Hold: change Home/Work, or forget a recent destination.
                 item.pressAndHold.connect(function() {
-                    if (modelData.kind === "chargers") return
+                    if (modelData.kind === "stations") return
                     if (modelData.kind === "recent") carScreen.removeRecentPlace(modelData.index)
                     else pane.car.pickPlace = modelData.kind
                 })
@@ -230,7 +234,7 @@ CarPane {
         onMovementStarted: if (pane.car.searchText.length > 0) pane.kbHidden = true
         model: {
             if (!pane.map) return null
-            if (pane.car.chargerMode) return pane.map.chargerModel
+            if (pane.car.nearby) return pane.map.stationModel
             var saved = pane.car.savedMatches(pane.car.searchText)
             // Drop online hits that are one of the saved places shown above.
             var online = pane.map.geocodeModel.filter(function(r) {
@@ -247,13 +251,14 @@ CarPane {
             onLoaded: {
                 // Saved places (Home/Work/recent) carry their icon, as in the places list.
                 var kind = modelData._kind
-                item.iconSource = "image://theme/" + (kind === "home" ? "icon-m-home"
+                item.iconSource = pane.car.nearby ? pane.car.stationIcon(pane.car.nearby)
+                                : "image://theme/" + (kind === "home" ? "icon-m-home"
                                   : kind === "work" ? "icon-m-company"
-                                  : kind === "recent" ? "icon-m-history"
-                                  : pane.car.chargerMode ? "icon-m-charging" : "icon-m-location")
+                                  : kind === "recent" ? "icon-m-history" : "icon-m-location")
                 item.iconHighlighted = kind === "home" || kind === "work"
                 item.title = modelData.title || modelData.address.text
-                // "street, town" for places; power/points/operator for chargers.
+                // "street, town" for places; power/points/operator for chargers,
+                // brand/hours/street for petrol stations.
                 item.sub = modelData.sub || ""
                 // Distance from here (results are sorted nearest-first).
                 item.note = (pane.map && modelData._dist !== undefined) ? pane.map._fmtDist(modelData._dist) : ""
@@ -269,25 +274,25 @@ CarPane {
                         pane.car.goToPlace(modelData._place, modelData._kind === "recent")
                         return
                     }
-                    // A charger picked during a trip becomes a stop, driven
+                    // A station picked during a trip becomes a stop, driven
                     // at once: the original destination is offered again
                     // after it. Everything else shows its routes first.
-                    if (pane.car.chargerMode && pane.car.navigating) {
-                        if (pane.map) pane.map.navigateVia(c, label)
+                    if (pane.car.nearby && pane.car.navigating) {
+                        if (pane.map) pane.map.navigateVia(c, label, pane.car.nearby)
                         pane.car.searching = false; pane.car.searchText = ""
                     } else {
-                        pane.car.previewPlace(c, label, !pane.car.chargerMode)
+                        pane.car.previewPlace(c, label, !pane.car.nearby)
                     }
                 })
             }
         }
         InfoLabel {
             anchors.verticalCenter: parent.verticalCenter
-            visible: results.count === 0 && (pane.car.chargerMode || pane.car.searchText.length >= 2)
+            visible: results.count === 0 && (pane.car.nearby !== "" || pane.car.searchText.length >= 2)
             font.pixelSize: Theme.fontSizeLarge
-            text: pane.car.chargerMode
-                  ? ((pane.map && pane.map.chargerSearching) ? "Looking for chargers…"
-                                                               : "No chargers found within 25 km")
+            text: pane.car.nearby
+                  ? (pane.map && pane.map.stationSearching ? pane.car.stationText[pane.car.nearby].busy
+                                                           : pane.car.stationText[pane.car.nearby].none)
                   : (pane.map && pane.map.searching) ? "Searching…" : "No results"
         }
         VerticalScrollDecorator {}

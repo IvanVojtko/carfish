@@ -138,6 +138,7 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
   the trip card shows the delay ahead, and a faster route is offered when one
   turns up. *Routing* on the main screen switches back to an OSRM server.
 - **Speed limits** from OpenStreetMap, with country defaults where a road has none.
+- **Petrol stations nearby**, or chargers for an electric car, as stops on the way.
 - **EV help** — nearby charging stations, a low-battery warning on long trips,
   charging stops, battery-at-arrival on the cluster.
 - Turn-by-turn pushed to the car's **instrument cluster** over the AAP

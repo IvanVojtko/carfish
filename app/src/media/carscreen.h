@@ -114,6 +114,9 @@ class CarScreen : public QObject
     Q_PROPERTY(int evRange READ evRange NOTIFY energyChanged)
     Q_PROPERTY(bool evElectric READ evElectric NOTIFY energyChanged)
     Q_PROPERTY(bool evLow READ evLow NOTIFY energyChanged)
+    // The car said that it burns fuel and has no plug. With evElectric false as
+    // well it is a plug-in hybrid, or a car that does not say what it runs on.
+    Q_PROPERTY(bool fuelOnly READ fuelOnly NOTIFY energyChanged)
     // The head unit's driving status (AAP DrivingStatus bitmask; 0 =
     // unrestricted) and what it means for the UI: parked is true only once the
     // car has reported "unrestricted" in this session. Until the first report,
@@ -218,6 +221,9 @@ public:
     int evRange() const { return m_evRange; }
     bool evElectric() const { return m_evElectric; }
     bool evLow() const { return m_evLow; }
+    bool fuelOnly() const { return m_fuelOnly; }
+    // What the car runs on (Session::energySource), known before any level.
+    Q_INVOKABLE void setEnergySource(bool electric, bool combustion);
     Q_INVOKABLE void setEnergy(int levelPct, int rangeKm, bool electric, bool low);
     // Usable battery capacity (kWh) the user entered on the phone; AAP never
     // reports it. 0 = unknown. Used for the cluster battery forecast (Wh).
@@ -348,6 +354,7 @@ private:
     int m_evRange = -1;
     bool m_evElectric = false;
     bool m_evLow = false;
+    bool m_fuelOnly = false;
     int m_drivingStatus = -1;
     QObject *m_media = nullptr;
     QObject *m_apps = nullptr;

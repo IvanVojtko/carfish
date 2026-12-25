@@ -6,6 +6,12 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 
 ## Unreleased
 
+### Changes
+- **Petrol stations for cars that burn fuel.** The third button on the trip card
+  always looked for chargers. It now looks for petrol stations, unless the car
+  says that it is electric. *Where to?* lists what fits the car, and both for a
+  plug-in hybrid or a car that does not say what it runs on.
+
 ### Fixes
 - **No more crash on connecting on some phones** (#4). Carfish could close by
   itself just as the car opened its input channel, every time and before
