@@ -318,6 +318,15 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         releaseCarScene();
     });
     connect(m_screen, &CarScreen::started, &m_sceneKept, &QTimer::stop);
+    // Stopped by whatever gives the app something to do again.
+    m_quitTimer.setSingleShot(true);
+    m_quitTimer.setInterval(1500);
+    connect(&m_quitTimer, &QTimer::timeout, this, [this] {
+        if (m_running)
+            return;
+        appendLog(tr("closing Carfish (it was opened for the car)"));
+        qApp->quit();
+    });
     connect(&m_usbAutoTimer, &QTimer::timeout, this, [this] {
         if (!m_usbAuto)
             return;
@@ -338,8 +347,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_mode = m_usbAutoPrevMode;
         m_settings.setValue(QStringLiteral("mode"), m_mode);
         emit modeChanged();
-        if (m_launchedForCar)
-            QTimer::singleShot(1500, qApp, &QCoreApplication::quit);
+        closeForCar();
     });
     syncAutostartService();
 }
@@ -575,6 +583,7 @@ bool Controller::parseGeoUri(const QString &url, double *lat, double *lon, QStri
 
 void Controller::openUrls(const QStringList &urls)
 {
+    m_quitTimer.stop(); // the user is here now
     for (const QString &url : urls) {
         double lat = 0, lon = 0;
         QString label, query;
@@ -653,10 +662,17 @@ void Controller::carDisconnected(const QString &mode, const QString &device)
                                                  .arg(ml ? QStringLiteral("MirrorLink") : QStringLiteral("Android Auto"))
                                            : tr("the car disconnected Bluetooth: stopping Android Auto"));
     stop();
-    if (m_launchedForCar) {
-        appendLog(tr("closing Carfish (it was opened for the car)"));
-        QTimer::singleShot(1500, qApp, &QCoreApplication::quit);
-    }
+    closeForCar();
+}
+
+// The car is gone: an app that was only opened for it closes, in a moment. A
+// loose cable or a Bluetooth link that comes straight back starts a session
+// again within that time, and it goes on (the quit used to be final, and
+// ended the new session).
+void Controller::closeForCar()
+{
+    if (m_launchedForCar && !m_running)
+        m_quitTimer.start();
 }
 
 QVariantList Controller::btCars() const
@@ -1378,6 +1394,7 @@ void Controller::start(int mode)
     }
 
     m_running = true;
+    m_quitTimer.stop();
     emit runningChanged();
 
     // Bring up the chosen navigation/media apps as backends for the car UI.
@@ -1731,6 +1748,7 @@ void Controller::startMirrorLink(const QString &localAddress)
     // No certificate here: MirrorLink has none to offer (the car shows an
     // uncertified phone only while parked).
     m_running = true;
+    m_quitTimer.stop();
     m_mlActive = true;
     emit runningChanged();
     launchBackendApps();
@@ -1864,6 +1882,10 @@ void Controller::startMirrorLinkSession(const QString &interface, const QString 
     });
     connect(session, &carfish::MirrorLinkSession::screenDisconnected, this, [this](const QString &reason) {
         appendLog(tr("MirrorLink: the car stopped showing the phone (%1)").arg(reason));
+        // It said "parked" (or not) on this connection only. The session goes
+        // on, and the next one has to say it again before a game may run.
+        m_games->stop();
+        m_screen->setDrivingStatus(-1);
     });
     connect(session, &carfish::MirrorLinkSession::blocked, this, [this](bool blocked, const QString &reason) {
         // Expected while moving: the phone has no CCC certificate.
