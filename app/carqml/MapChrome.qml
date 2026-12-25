@@ -427,7 +427,8 @@ Item {
         // And only with room for it: on a low map (a small screen with the
         // menu bar along the top and a call's bar under it) the row gives
         // way rather than slide under the notes above the trip card.
-        readonly property real notesTop: fasterCard.visible ? fasterCard.y
+        readonly property real notesTop: requestCard.visible ? requestCard.y
+                                         : fasterCard.visible ? fasterCard.y
                                          : lowBattCard.visible ? lowBattCard.y
                                          : stopCard.visible ? stopCard.y
                                          : tripCard.visible ? tripCard.y : chrome.height
@@ -804,6 +805,43 @@ Item {
                 text: "Charging stop  ·  then "
                       + (chrome.map && chrome.map.finalDest ? chrome.car.splitLabel(chrome.map.finalDest.label).title : "")
             }
+        }
+    }
+
+    // A charging stop picked during a trip, or the trip continued after it:
+    // its route is on its way, or there is none. Above whatever is there.
+    MouseArea {
+        id: requestCard
+        objectName: "requestCard"
+        readonly property bool failed: chrome.map !== null && chrome.map.tripFailed === true
+        readonly property string place: chrome.map && chrome.map.tripLabel
+                                        ? chrome.car.splitLabel(chrome.map.tripLabel).title : ""
+        visible: !chrome.previewing && !chrome.pinned && chrome.map !== null
+                 && (failed || chrome.map.tripBusy === true)
+        readonly property var under: fasterCard.visible ? fasterCard : lowBattCard.visible ? lowBattCard
+                                     : stopCard.visible ? stopCard : resumeCard.visible ? resumeCard
+                                     : chrome.trip ? tripCard : null
+        x: chrome.mirrored && under ? under.x + under.width - width : (under ? under.x : chrome.cardX(width))
+        y: under ? under.y - height - Theme.paddingMedium : chrome.height - height - chrome.bottomGap
+        height: chrome.noteH
+        width: Math.min(chrome.cardMaxW, requestText.implicitWidth + Theme.paddingLarge * 2)
+        enabled: failed
+        onClicked: chrome.map.tripFailed = false
+        Rectangle {
+            anchors.fill: parent; radius: chrome.cardRadius
+            color: requestCard.pressed ? Qt.tint(chrome.car.glass, chrome.car.wash) : chrome.car.glass
+            border.width: chrome.car ? chrome.car.edgeW : 0; border.color: chrome.car ? chrome.car.glassEdge : "transparent"
+        }
+        Label {
+            id: requestText
+            anchors.verticalCenter: parent.verticalCenter
+            x: Theme.paddingLarge
+            width: parent.width - Theme.paddingLarge * 2
+            truncationMode: TruncationMode.Fade
+            font.pixelSize: Theme.fontSizeSmall
+            color: requestCard.failed ? chrome.car.caution : palette.primaryColor
+            text: (requestCard.failed ? "No route found" : "Finding a route")
+                  + (requestCard.place ? "  ·  " + requestCard.place : "")
         }
     }
 

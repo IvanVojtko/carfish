@@ -37,7 +37,7 @@ SSH_KEY=${SSH_KEY:-$HOME/SailfishOS/vmshare/ssh/private_keys/sdk}
 OUT=${OUT:-$PWD/carfish-shots}
 SIZES=${SIZES:-wide hd small ford fordlow tall fullhd}
 LOOKS=${LOOKS:-night day}
-ALL=drive,nav,roundabout,speeding,panned,overview,preview,pin,map,split,nomedia,search,search-typing,search-results,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-banner,call-bar,call-incoming,call-active,call-keypad,settings,settings-menubar,apps,games
+ALL=drive,nav,roundabout,speeding,panned,overview,stop-asking,stop-failed,continue-failed,preview,pin,map,split,nomedia,search,search-typing,search-results,queue,phone,phone-contacts,phone-contacts-search,phone-keypad,call-banner,call-bar,call-incoming,call-active,call-keypad,settings,settings-menubar,apps,games
 [ -n "$TRAFFIC" ] && ALL=$ALL,traffic,traffic-slow,settings-traffic
 PLAN=${1:-$ALL}
 

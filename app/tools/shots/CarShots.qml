@@ -500,6 +500,7 @@ Item {
     function wantsRoute(st) {
         return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" || st === "roundabout"
                || st === "panned" || st === "overview" || st === "call-banner" || st === "call-bar"
+               || st === "stop-asking" || st === "stop-failed"
     }
 
     function startRoute() {
@@ -515,6 +516,8 @@ Item {
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
         scene.restoreStep()
+        if (scene.router) { scene.map.routingUrl = scene.router; scene.router = "" }
+        scene.map.tripBusy = false; scene.map.tripFailed = false; scene.map.resumeDest = null
         if (scene.map.previewing) scene.map.cancelPreview()
         scene.map.clearPin()
         if (scene.map.panned) scene.map.recenter()
@@ -527,6 +530,16 @@ Item {
         carScreen.trafficKey = traffic ? "stills" : ""
         if (st === "drive") { main.openApp("media"); startRoute() }
         else if (st === "nav" || st === "speeding" || st === "roundabout") { main.openApp("maps"); startRoute() }
+        else if (st === "stop-asking" || st === "stop-failed") { main.openApp("maps"); startRoute() }
+        // after the charger: the way on, with no routing server in reach
+        else if (st === "continue-failed") {
+            if (main.navigating) scene.map.clearRoute()
+            main.openApp("maps")
+            scene.map.resumeDest = { coord: QtPositioning.coordinate(60.2934, 25.0378),
+                                     label: "Tikkurila railway station, Ratatie 11, Vantaa" }
+            scene.cutRouter()
+            scene.map.resumeTrip()
+        }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
         else if (st === "map") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
         else if (st === "traffic" || st === "traffic-slow") {
@@ -587,6 +600,15 @@ Item {
             scene.map.nextLanes = steps && steps.length ? steps[scene.map._curStep].lanes : []
             scene.map.fasterRoute = { saveS: 240, inM: 800, until: Date.now() + 45000, route: null }
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
+        } else if (st === "stop-asking") {
+            scene.map.fasterRoute = null
+            scene.map.tripLabel = "Charging station, Mannerheimintie"
+            scene.map.tripBusy = true
+        } else if (st === "stop-failed") {
+            // a stop on the way, with no routing server in reach
+            scene.map.fasterRoute = null
+            scene.cutRouter()
+            scene.map.navigateVia(QtPositioning.coordinate(60.1850, 24.9200), "Charging station, Mannerheimintie")
         } else if (st === "roundabout") {
             // the next maneuver as a roundabout, third exit, leaving to the left
             scene.map.fasterRoute = null
@@ -653,6 +675,12 @@ Item {
             else if (st === "phone-keypad") { pane.tab = "keypad"; pane.dialBuffer = "0405550123" }
             else if (st === "call-keypad") pane.dtmfPad = true
         }
+    }
+    // From here on nothing answers a route request.
+    property string router: ""
+    function cutRouter() {
+        scene.router = scene.map.routingUrl
+        scene.map.routingUrl = "http://127.0.0.1:9"
     }
     // The route step the roundabout still borrowed, as the router gave it.
     property var savedStep: null
