@@ -344,7 +344,7 @@ void report(int fd, int sig, siginfo_t *info, void *ucontext)
 
 void handler(int sig, siginfo_t *info, void *ucontext)
 {
-    int fd = ::open(g_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    int fd = ::open(g_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0)
         fd = g_fd;
     if (fd >= 0)
@@ -369,7 +369,7 @@ void install(const char *logPath, const char *version)
 {
     copy(g_path, sizeof(g_path), logPath);
     copy(g_version, sizeof(g_version), version);
-    g_fd = ::open(g_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    g_fd = ::open(g_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
     if (::pipe2(g_probe, O_NONBLOCK | O_CLOEXEC) != 0)
         g_probe[0] = g_probe[1] = -1;
 #if defined(__GLIBC__)

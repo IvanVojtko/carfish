@@ -237,9 +237,13 @@ private:
     {
         fprintf(stderr, "carfish-autostartd: %s\n", qPrintable(line));
         QFile f(QDir::homePath() + QStringLiteral("/carfish.log"));
-        if (f.open(QIODevice::Append | QIODevice::Text))
-            QTextStream(&f) << QDateTime::currentDateTime().toString(Qt::ISODate)
-                            << " autostart: " << line << '\n';
+        const bool fresh = !f.exists();
+        if (!f.open(QIODevice::Append | QIODevice::Text))
+            return;
+        if (fresh)
+            f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner); // as the app does
+        QTextStream(&f) << QDateTime::currentDateTime().toString(Qt::ISODate)
+                        << " autostart: " << line << '\n';
     }
 
     QSettings m_settings;

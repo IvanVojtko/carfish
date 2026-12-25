@@ -10,6 +10,12 @@ import QtPositioning 5.0
 Item {
     id: tm
     clip: true
+    // What to say of a tile that failed: the server and the zoom. The rest of
+    // the address is where the car is, and can hold an API key.
+    function _tileName(url) {
+        var host = String(url).match(/^[a-z]+:\/\/[^\/?]+/), z = String(url).match(/\/(\d{1,2})\/\d+\/\d+/)
+        return (host ? host[0] : "?") + (z ? ", zoom " + z[1] : "")
+    }
     function mlog(s) { if (typeof carScreen !== "undefined" && carScreen) carScreen.log("map: " + s); else console.log("map: " + s) }
     property bool _tileErrLogged: false
     property bool _tilesOkLogged: false
@@ -534,6 +540,11 @@ Item {
     property var _jams: []                     // slow stretches: [{a, b: route points, mag 0-4, delay s}]
     property int _delayTotal: 0                // the whole route's traffic delay (s)
     property var _routeCum: []                 // metres along the route at each of its points
+    property double _progM: 0                  // how far along the route the car is, in metres
+    property double _progAt: 0                 // when it was last seen there (ms)
+    property bool _progKnown: false            // it has been seen on this route
+    property bool _onRoute: false              // the last fix was on it
+    property var _progJump: null               // seen further on than it can be: {n, from, m, at}
     readonly property int offRouteM: 45        // metres off the line that counts as off-route
 
     // --- geocoding (Nominatim) + routing (OSRM) over plain HTTP. QtLocation's
@@ -639,7 +650,7 @@ Item {
                 })
                 geocodeModel = top.concat(out)
                 var near = geocodeModel.length ? Math.round(geocodeModel[0]._dist / 1000) : -1
-                mlog("geocode '" + text + "' -> " + _geoLocal.length + " local + "
+                mlog("geocode: " + _geoLocal.length + " local + "
                      + wide.length + " wide" + (near >= 0 ? " (first " + near + " km)" : ""))
             })
         })
@@ -735,29 +746,54 @@ Item {
     // "Continue to …" until tapped or dismissed. Any other navigateTo drops it.
     property var finalDest: null      // {coord, label} while heading to a charger
     property var resumeDest: null     // {coord, label} after the charger leg ended
-    function navigateVia(coord, label) {
-        var fin = finalDest || ((navigating && _destCoord)
-                                ? { coord: _destCoord, label: destinationLabel } : null)
-        navigateTo(coord, label)
-        finalDest = fin
-    }
+    function navigateVia(coord, label) { _requestTrip(coord, label, true) }
     function resumeTrip() {
         var r = resumeDest
-        if (r) navigateTo(r.coord, r.label)
+        if (r) _requestTrip(r.coord, r.label, false)
     }
-    function navigateTo(coord, label) {
+    function navigateTo(coord, label) { _requestTrip(coord, label, false) }
+    // Asks for the way to a place and drives it once it is here. Until then,
+    // and when there is none, all stays as it was: the trip being driven with
+    // its destination, or the offer to continue one. (Changed at once, a
+    // failed request left the old turns under the new place's name, and lost
+    // the trip that was to be continued.)
+    property int _tripGen: 0
+    property bool tripBusy: false     // the route is on its way
+    property bool tripFailed: false   // there was none; until noticed, or for a while
+    property string tripLabel: ""     // the place asked for
+    Timer {
+        interval: 12000
+        running: tm.tripFailed
+        onTriggered: tm.tripFailed = false
+    }
+    function _dropTripRequest() { ++_tripGen; tripBusy = false; tripFailed = false }
+    function _requestTrip(coord, label, via) {
         if (!coord || !coord.isValid) return
         _dropPreview()
         pin = null
         if (!follow) recenter()
-        finalDest = null; resumeDest = null
-        var from = (gps.position.latitudeValid && gps.position.longitudeValid)
-                   ? gps.position.coordinate : QtPositioning.coordinate(centerLat, centerLon)
-        destinationLabel = label || ""
-        _destCoord = coord
-        _offCount = 0
-        summary = "Routing…"
-        _requestRoute(from, coord, _headingNow())
+        _dropTripRequest()
+        var gen = _tripGen, dest = _copyCoord(coord)
+        tripLabel = label || ""
+        tripBusy = true
+        _fetchRoutes(hereCoord(), dest, { bearing: _headingNow(), alts: 0 }, function(routes) {
+            if (gen !== _tripGen) return
+            tripBusy = false
+            if (!routes.length) {
+                tripFailed = true
+                mlog("no route to the new destination" + (navigating ? "; the trip goes on as it was" : ""))
+                return
+            }
+            finalDest = !via ? null
+                      : finalDest || ((navigating && _destCoord)
+                                      ? { coord: _destCoord, label: destinationLabel } : null)
+            resumeDest = null
+            destinationLabel = label || ""
+            _destCoord = dest
+            ++_routeGen             // a route still on its way is for the trip before
+            _rerouting = false
+            _applyRoute(routes[0])
+        })
     }
 
     // --- the way to a place, shown before it is driven ---
@@ -783,6 +819,7 @@ Item {
     function previewTo(coord, label, auto) {
         if (!coord || !coord.isValid) return
         var gen = ++_previewGen, from = hereCoord()
+        _dropTripRequest()        // this is what is wanted now
         clearPin()
         previewDest = _copyCoord(coord); previewLabel = label || ""
         previewRoutes = []; previewSel = 0; previewNote = ""
@@ -834,6 +871,7 @@ Item {
         if (!previewing || previewSel >= previewRoutes.length) return
         var rt = previewRoutes[previewSel], dest = previewDest, label = previewLabel
         _dropPreview()
+        _dropTripRequest()
         recenter()
         finalDest = null; resumeDest = null
         destinationLabel = label
@@ -938,7 +976,7 @@ Item {
         reqWatch.start()
     }
 
-    // The route request behind navigateTo and re-routing.
+    // The route request behind re-routing.
     function _requestRoute(from, coord, bearing) {
         var gen = ++_routeGen
         from = _copyCoord(from); coord = _copyCoord(coord)
@@ -966,6 +1004,7 @@ Item {
             _fetchOsrm(from, to, o, cb)
         })
     }
+    function _usableRoute(rt) { return rt.coords.length > 1 && rt.steps.length > 0 }
     // o.plain: nothing but the route (a server that takes no alternatives);
     // o.noAvoid: there is no way that keeps off what `avoid` names.
     function _fetchOsrm(from, to, o, cb) {
@@ -981,15 +1020,26 @@ Item {
             if (data && data.routes && data.routes.length > 0) {
                 var out = []
                 for (var i = 0; i < data.routes.length; i++) out.push(_parseOsrm(data.routes[i]))
-                cb(out)
-                return
+                out = out.filter(_usableRoute)
+                if (out.length) { cb(out); return }
             }
             if (!xhr) { mlog("route: no answer in 20 s"); cb([]); return }
             var code = ""
             try { code = JSON.parse(xhr.responseText).code || "" } catch (e) { }
-            if (words.length) {
-                // "InvalidValue": the server's profile has no such classes.
-                if (code !== "NoRoute") avoidRefused = true
+            // Out of reach, overloaded or broken (or a WiFi's sign-in page in
+            // its place): that says nothing about what was asked, and asking
+            // for less would not help.
+            if (xhr.status === 0 || xhr.status === 429 || xhr.status >= 500
+                    || (xhr.status === 200 && (code === "" || code === "Ok"))) {
+                mlog("route: " + (xhr.status === 0 ? "the server is out of reach"
+                                  : xhr.status === 200 ? "no route in the server's answer"
+                                  : "the server answered HTTP " + xhr.status))
+                cb([])
+                return
+            }
+            // "InvalidValue": the server's profile has no such classes.
+            if (words.length && (code === "NoRoute" || code === "InvalidValue")) {
+                if (code === "InvalidValue") avoidRefused = true
                 mlog("route: " + (code === "NoRoute" ? "no way that avoids " : "this server cannot avoid ")
                      + words.join(", ") + ", asking without")
                 _fetchOsrm(from, to, { bearing: o.bearing, alts: o.alts, plain: o.plain, noAvoid: true }, cb)
@@ -1000,6 +1050,12 @@ Item {
                 _fetchOsrm(from, to, { bearing: -1, alts: o.alts, plain: o.plain, noAvoid: o.noAvoid }, cb)
             } else if (o.alts > 0 && !o.plain) {
                 _fetchOsrm(from, to, { bearing: -1, alts: 0, plain: true, noAvoid: o.noAvoid }, cb)
+            } else if (words.length) {
+                // Another kind of server may refuse in its own words. Not
+                // remembered: it may have been about something else.
+                mlog("route http " + xhr.status + (code ? ", " + code : "") + ": asking without avoiding "
+                     + words.join(", "))
+                _fetchOsrm(from, to, { bearing: -1, alts: 0, plain: true, noAvoid: true }, cb)
             } else {
                 mlog("route http " + xhr.status + (code ? ", " + code : ""))
                 cb([])
@@ -1039,7 +1095,8 @@ Item {
             }
             var out = []
             for (var i = 0; i < data.routes.length; i++) out.push(_parseTomTom(data.routes[i]))
-            cb(out, "")
+            out = out.filter(_usableRoute)
+            cb(out, out.length ? "" : "gave a route without a line or turns")
         })
     }
 
@@ -1227,13 +1284,12 @@ Item {
         if (p.latitudeValid && p.longitudeValid) _refreshTraffic(_copyCoord(p.coordinate))
     }
     function _refreshTraffic(here) {
-        var c = _routeCoords, seg = _segNear(c, here.longitude, here.latitude, 0, c.length - 1)
-        if (seg.d > offRouteM || seg.at + 2 >= c.length) return
-        _routeAt = seg.at
+        var c = _routeCoords
+        if (!_onRoute || _routeAt + 2 >= c.length) return
         // The reference: the route from the point just ahead of the car (one
         // behind it sends the reconstruction on a detour), thinned to a
         // point every 60-150 m so a long trip stays a small request.
-        var from = seg.at + 1, left = _routeCum[c.length - 1] - _routeCum[from]
+        var from = _routeAt + 1, left = _routeCum[c.length - 1] - _routeCum[from]
         var gap = Math.max(60, Math.min(150, left / 3000)), pts = [], last = -1
         for (var i = from; i < c.length; i++) {
             if (last >= 0 && i < c.length - 1 && _routeCum[i] - _routeCum[last] < gap) continue
@@ -1320,20 +1376,21 @@ Item {
         return Math.sqrt(dx * dx + dy * dy) * 111320
     }
     // The segment of polyline c (between points `at` and at + 1, searched
-    // from..to) nearest to a position, and its distance in metres.
+    // from..to) nearest to a position, how far along the segment that is (t,
+    // 0 to 1) and its distance in metres.
     function _segNear(c, lon, lat, from, to) {
-        var k = Math.cos(lat * Math.PI / 180), best = -1, at = from
+        var k = Math.cos(lat * Math.PI / 180), best = -1, at = from, bt = 0
         for (var i = from; i < to && i + 1 < c.length; i++) {
             var ax = (c[i][0] - lon) * k, ay = c[i][1] - lat
             var bx = (c[i + 1][0] - lon) * k, by = c[i + 1][1] - lat
             var dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy
             var t = len > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0
             var px = ax + dx * t, py = ay + dy * t, d = px * px + py * py
-            if (best < 0 || d < best) { best = d; at = i }
+            if (best < 0 || d < best) { best = d; at = i; bt = t }
         }
-        return { at: at, d: best < 0 ? 1e9 : Math.sqrt(best) * 111320 }
+        return { at: at, t: bt, d: best < 0 ? 1e9 : Math.sqrt(best) * 111320 }
     }
-    // How far along polyline c a car at this position is: {at, d} like
+    // How far along polyline c a car at this position is: {at, t, d} like
     // _segNear(), but where the line passes the place more than once (there
     // and back on one road, a U-turn) the part that runs the car's way
     // counts, and of several of those the first. d is 1e9 when none does.
@@ -1353,8 +1410,13 @@ Item {
         }
         if (best >= 0)
             for (i = 0; i < dist.length; i++)
-                if (dist[i] >= 0 && dist[i] <= best + 10) return { at: from + i, d: dist[i] }
-        return { at: from, d: 1e9 }
+                if (dist[i] >= 0 && dist[i] <= best + 10) {
+                    // From the first that will do on to where it is nearest:
+                    // on a line of short pieces that is some pieces later.
+                    while (i + 1 < dist.length && dist[i + 1] >= 0 && dist[i + 1] <= dist[i]) i++
+                    return _segNear(c, lon, lat, from + i, from + i + 1)
+                }
+        return { at: from, t: 0, d: 1e9 }
     }
     // The index of the point `m` metres along polyline c.
     function _reachIndex(c, m) {
@@ -1364,6 +1426,59 @@ Item {
             if (run >= m) return i
         }
         return c.length - 1
+    }
+
+    // The last point of the route no further along than m metres.
+    function _cumIndex(m) {
+        var lo = 0, hi = _routeCum.length - 1
+        while (lo < hi) {
+            var mid = Math.ceil((lo + hi) / 2)
+            if (_routeCum[mid] <= m) lo = mid
+            else hi = mid - 1
+        }
+        return lo
+    }
+    // Metres along the route of what _segNear() found.
+    function _metresAt(seg) {
+        var a = _routeCum[seg.at], b = _routeCum[Math.min(seg.at + 1, _routeCum.length - 1)]
+        return a + (b - a) * seg.t
+    }
+    // ... and of step i's maneuver.
+    function _stepM(i) {
+        var idx = _steps[i].idx
+        return idx === undefined || !_routeCum.length ? _progM : _routeCum[Math.min(idx, _routeCum.length - 1)]
+    }
+
+    // Follows the car along the route (_progM). Looked for only as far on as
+    // it can have come since it was last seen: a route often comes by the same
+    // place again (a loop, a parallel road, the other carriageway), and with a
+    // GPS some 20 m off that later part can be the nearer one. The longer it
+    // was out of sight (a tunnel), the further it may be. Beyond that it takes
+    // three fixes in a row that move along the route together: the driver cut
+    // a loop short. False when the car is not on the route.
+    function _followRoute(here) {
+        var c = _routeCoords
+        if (c.length < 2 || _routeCum.length !== c.length) return false
+        var lon = here.longitude, lat = here.latitude, now = Date.now()
+        var p = gps.position, mps = Math.max(15, (p.speedValid && p.speed >= 0 ? p.speed : 30) * 1.5)
+        function reach(since) { return 60 + Math.max(0, Math.min(600, (now - since) / 1000)) * mps }
+        var ahead = reach(_progAt)
+        if (!_progKnown) ahead = Math.max(300, ahead)
+        var end = Math.min(c.length - 1, _cumIndex(_progM + ahead) + 1)
+        var seg = _progressOn(c, lon, lat, _cumIndex(_progM - 50), end)
+        if (seg.d > offRouteM) {
+            seg = _progressOn(c, lon, lat, end, c.length - 1)
+            if (seg.d > offRouteM) { _progJump = null; return false }
+            var m = _metresAt(seg), j = _progJump
+            if (!j || m < j.m - 10 || m > j.m + reach(j.at)) j = { n: 0, from: m }
+            _progJump = { n: j.n + 1, from: j.from, m: m, at: now }
+            if (_progJump.n < 3 || m - j.from < 15) return false
+            mlog("back on the route " + _fmtDist(m - _progM) + " further on")
+        }
+        _progM = _metresAt(seg); _progAt = now; _progKnown = true
+        _progJump = null
+        _routeAt = seg.at
+        return true
     }
 
     // Recalculate the route from the current position when we have strayed off
@@ -1392,7 +1507,6 @@ Item {
         var c = _routeCoords, lon = here.longitude, lat = here.latitude
         var near = _segNear(c, lon, lat, Math.max(0, _routeAt - 10), Math.min(c.length - 1, _routeAt + 100))
         if (near.d > offRouteM) near = _segNear(c, lon, lat, 0, c.length - 1)
-        if (near.d <= offRouteM) _routeAt = near.at
         return near.d
     }
 
@@ -1450,6 +1564,7 @@ Item {
         _routeCum = cum
         _routeCoords = c
         _routeAt = 0
+        _progM = 0; _progAt = Date.now(); _progKnown = false; _onRoute = false; _progJump = null
         _jams = rt.jams; _delayTotal = rt.delay; _routeTT = rt.tt
         var first = 0, p = gps.position
         if (p.latitudeValid && p.longitudeValid && c.length > 1) {
@@ -1461,6 +1576,7 @@ Item {
             if (seg.d > offRouteM) seg = _progressOn(c, lon, lat, 0, c.length - 1)
             if (seg.d <= offRouteM) {
                 _routeAt = seg.at
+                _progM = _metresAt(seg); _progKnown = true
                 while (first < rt.steps.length - 1 && rt.steps[first].idx <= seg.at
                        && _metres(lon, lat, rt.steps[first].lon, rt.steps[first].lat) > 25)
                     first++
@@ -1491,6 +1607,7 @@ Item {
         if (finalDest) { resumeDest = finalDest; finalDest = null }
         navigating = false
         ++_routeGen            // an answer still on its way is for nobody
+        _dropTripRequest()
         _routeCoords = []; _steps = []; _curStep = 0; _destCoord = null
         _totalM = 0; _totalS = 0
         _jams = []; _delayTotal = 0; _routeTT = false; _routeCum = []; _routeRev++
@@ -1514,19 +1631,6 @@ Item {
         navigateTo(QtPositioning.coordinate(centerLat + 0.012, centerLon + 0.02), "Test destination")
     }
 
-    // Whether the car is on the route beyond the current maneuver without
-    // having been seen within 25 m of it: a wide junction, a fast motorway
-    // exit with one fix a second, no GPS in a tunnel. The card would show
-    // that turn for the rest of the trip. Returns the route point reached,
-    // or -1.
-    function _beyondStep(here) {
-        var c = _routeCoords, s = _steps[_curStep]
-        if (c.length < 2 || s.idx === undefined) return -1
-        var from = _curStep > 0 ? _steps[_curStep - 1].idx : 0
-        var p = _progressOn(c, here.longitude, here.latitude, from, Math.max(s.idx, _routeAt) + 100)
-        if (p.d > offRouteM) p = _progressOn(c, here.longitude, here.latitude, from, c.length - 1)
-        return p.d <= offRouteM && p.at >= s.idx ? p.at : -1
-    }
     property int _passedFixes: 0          // fixes in a row beyond the current maneuver
 
     // Forward-only step tracker + instrument-cluster feed.
@@ -1534,17 +1638,21 @@ Item {
         if (_steps.length === 0) return
         var p = gps.position
         var here = (p.latitudeValid && p.longitudeValid) ? p.coordinate : null
-        while (_curStep < _steps.length - 1 && here
+        _onRoute = here ? _followRoute(here) : false
+        // At the maneuver: near its place, and near it along the route too (a
+        // later one can be close by, on a road the route comes back on).
+        while (_curStep < _steps.length - 1 && here && _stepM(_curStep) <= _progM + 100
                && here.distanceTo(QtPositioning.coordinate(_steps[_curStep].lat, _steps[_curStep].lon)) < 25)
             _curStep++
-        // The same by where the car is on the route; twice in a row, for a
-        // single fix can be anywhere.
+        // Beyond it without having been seen within 25 m of it: a wide
+        // junction, a fast motorway exit with one fix a second, no GPS in a
+        // tunnel. The card would show that turn for the rest of the trip.
+        // Twice in a row, for a single fix can be anywhere.
         if (here && _curStep < _steps.length - 1) {
-            var reached = _beyondStep(here)
-            _passedFixes = reached >= 0 ? _passedFixes + 1 : 0
+            _passedFixes = _onRoute && _progM >= _stepM(_curStep) ? _passedFixes + 1 : 0
             if (_passedFixes >= 2) {
                 _passedFixes = 0
-                while (_curStep < _steps.length - 1 && _steps[_curStep].idx <= reached
+                while (_curStep < _steps.length - 1 && _stepM(_curStep) <= _progM
                        && here.distanceTo(QtPositioning.coordinate(_steps[_curStep].lat, _steps[_curStep].lon)) > 25)
                     _curStep++
             }
@@ -1557,12 +1665,19 @@ Item {
             nextLanes = s.lanes || []
         if (JSON.stringify(nextRoundabout) !== JSON.stringify(s.rb || null))
             nextRoundabout = s.rb || null
-        var dm = here ? Math.round(here.distanceTo(QtPositioning.coordinate(s.lat, s.lon))) : s.dist
+        // Metres to the next maneuver along the road, not across country. Off
+        // the route at least the straight line. Before the first fix the way
+        // to the start is unknown: the card says how long the first leg is.
+        var ahead = Math.max(0, _stepM(_curStep) - _progM)
+        if (here && !_onRoute)
+            ahead = Math.max(ahead, here.distanceTo(QtPositioning.coordinate(s.lat, s.lon)))
+        ahead = Math.round(ahead)
+        var dm = !here && _curStep === 0 ? s.dist : ahead
         nextDistance = _fmtDist(dm)
         // Live route-remaining = distance to the next maneuver + the length of
         // every step after it; remaining time scaled by that distance fraction.
         // Both shrink monotonically as we drive, so the arrival ETA stays sane.
-        var rem = dm
+        var rem = ahead
         for (var i = _curStep; i < _steps.length; i++) rem += _steps[i].dist
         remainingM = Math.round(rem)
         // Time left: what the route says is left after the next maneuver,
@@ -1570,13 +1685,12 @@ Item {
         // on stays in the estimate until the car is through it).
         if (s.t !== undefined && _totalS > 0) {
             var before = _curStep > 0 ? _steps[_curStep - 1] : null
-            var frac = (before && before.dist > 0) ? Math.min(1, dm / before.dist) : 0
+            var frac = (before && before.dist > 0) ? Math.min(1, ahead / before.dist) : 0
             remainingS = Math.max(0, Math.round(_totalS - s.t + (before ? (s.t - before.t) * frac : 0)))
         } else {
             remainingS = (_totalM > 0) ? Math.round(_totalS * remainingM / _totalM) : _totalS
         }
         if (_jams.length && here) {
-            _advanceRoute(here.longitude, here.latitude)
             var late = 0
             for (var j = 0; j < _jams.length; j++) if (_jams[j].b > _routeAt) late += _jams[j].delay
             trafficDelayS = Math.min(late, remainingS)
@@ -1602,8 +1716,11 @@ Item {
 
         // Arrival: once we're on the final step and within the arrival radius of
         // the destination, end navigation automatically (no manual stop needed).
+        // Or at the end of the route: a building can be further than that from
+        // the road.
         if (here && _destCoord && _curStep >= _steps.length - 1
-                && here.distanceTo(_destCoord) < arrivalM) {
+                && (here.distanceTo(_destCoord) < arrivalM
+                    || (_onRoute && _routeCum[_routeCum.length - 1] - _progM < 20))) {
             mlog("arrived at destination; ending navigation")
             clearRoute()
             return
@@ -2050,7 +2167,7 @@ Item {
         var path = [[lon2tx(lon, dz), lat2ty(lat, dz)]], reach, radius
         var view = Math.ceil(_canvas / 2 / (tileSize * Math.pow(2, z - dz)))
         if (navigating && _routeCoords.length > 1) {
-            _advanceRoute(lon, lat)
+            if (!_onRoute) _advanceRoute(lon, lat)
             reach = Math.max(600, Math.min(6000, mps * lookAhead)) / tileM
             radius = view
             // As much of the route as the backdrop's double reach needs.
@@ -2227,7 +2344,7 @@ Item {
             onStatusChanged: {
                 if (status === Image.Error && !tm._tileErrLogged) {
                     tm._tileErrLogged = true
-                    tm.mlog("TileMap tile ERROR: " + ("" + source).split("?")[0])   // no API key in the log
+                    tm.mlog("TileMap tile ERROR: " + tm._tileName(source))
                 } else if (status === Image.Ready && !tm._tilesOkLogged) {
                     tm._tilesOkLogged = true
                     tm.mlog("TileMap tiles loading OK")
@@ -2262,7 +2379,7 @@ Item {
                 opacity: status === Image.Ready ? 1 : 0
                 onStatusChanged: if (status === Image.Error && !tm._trafficErrLogged) {
                     tm._trafficErrLogged = true
-                    tm.mlog("traffic tile ERROR (check the TomTom key): " + ("" + source).split("?")[0])
+                    tm.mlog("traffic tile ERROR (check the TomTom key): " + tm._tileName(source))
                 }
             }
             // Slow roads only: the colours run from green over yellow (as much

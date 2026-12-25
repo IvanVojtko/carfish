@@ -80,6 +80,24 @@ static QString redactLocation(const QString &line)
     return out;
 }
 
+// Lines written by older versions that named a caller, a dialled number, a
+// place searched for or the music playing: the same lines without it.
+static QString redactPersonal(const QString &text)
+{
+    static const struct { const char *pattern, *with; } rules[] = {
+        { "(phone status -> HU: state \\d+)[^\\n]*", "\\1" },
+        { "\\bdial [^\\n]* via ([^\\n]*)", "dialling via \\1" },
+        { "geocode '[^\\n]*' -> (\\d+ local)", "geocode: \\1" },
+        { "(now playing -> car: )(?!state \\d)[^\\n]* \\((\\d+ s[^\\n]*\\))", "\\1a new track (\\2" },
+        { "(media backend: )(?!no MPRIS)[^\\n]*", "\\1a player is there" },
+        { "(AOA start model=\"[^\\n]*\") serial=\"[^\\n]*\"", "\\1" },
+    };
+    QString out = text;
+    for (const auto &r : rules)
+        out.replace(QRegularExpression(QString::fromLatin1(r.pattern)), QString::fromLatin1(r.with));
+    return out;
+}
+
 static constexpr int kMaxLogLines = 200;
 // Android's "head unit server" developer option listens on the same port.
 static constexpr quint16 kHeadUnitServerPort = 5277;
@@ -318,6 +336,15 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         releaseCarScene();
     });
     connect(m_screen, &CarScreen::started, &m_sceneKept, &QTimer::stop);
+    // Stopped by whatever gives the app something to do again.
+    m_quitTimer.setSingleShot(true);
+    m_quitTimer.setInterval(1500);
+    connect(&m_quitTimer, &QTimer::timeout, this, [this] {
+        if (m_running)
+            return;
+        appendLog(tr("closing Carfish (it was opened for the car)"));
+        qApp->quit();
+    });
     connect(&m_usbAutoTimer, &QTimer::timeout, this, [this] {
         if (!m_usbAuto)
             return;
@@ -338,8 +365,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_mode = m_usbAutoPrevMode;
         m_settings.setValue(QStringLiteral("mode"), m_mode);
         emit modeChanged();
-        if (m_launchedForCar)
-            QTimer::singleShot(1500, qApp, &QCoreApplication::quit);
+        closeForCar();
     });
     syncAutostartService();
 }
@@ -575,6 +601,7 @@ bool Controller::parseGeoUri(const QString &url, double *lat, double *lon, QStri
 
 void Controller::openUrls(const QStringList &urls)
 {
+    m_quitTimer.stop(); // the user is here now
     for (const QString &url : urls) {
         double lat = 0, lon = 0;
         QString label, query;
@@ -653,10 +680,17 @@ void Controller::carDisconnected(const QString &mode, const QString &device)
                                                  .arg(ml ? QStringLiteral("MirrorLink") : QStringLiteral("Android Auto"))
                                            : tr("the car disconnected Bluetooth: stopping Android Auto"));
     stop();
-    if (m_launchedForCar) {
-        appendLog(tr("closing Carfish (it was opened for the car)"));
-        QTimer::singleShot(1500, qApp, &QCoreApplication::quit);
-    }
+    closeForCar();
+}
+
+// The car is gone: an app that was only opened for it closes, in a moment. A
+// loose cable or a Bluetooth link that comes straight back starts a session
+// again within that time, and it goes on (the quit used to be final, and
+// ended the new session).
+void Controller::closeForCar()
+{
+    if (m_launchedForCar && !m_running)
+        m_quitTimer.start();
 }
 
 QVariantList Controller::btCars() const
@@ -1378,6 +1412,7 @@ void Controller::start(int mode)
     }
 
     m_running = true;
+    m_quitTimer.stop();
     emit runningChanged();
 
     // Bring up the chosen navigation/media apps as backends for the car UI.
@@ -1707,7 +1742,7 @@ void Controller::startSession(carfish::Transport *transport)
     // playing; later appearances are caught live via NameOwnerChanged.
     m_mpris->refresh();
     appendLog(m_mpris->hasPlayer()
-                  ? tr("media backend: %1 — %2").arg(m_mpris->title(), m_mpris->artist())
+                  ? tr("media backend: a player is there")
                   : tr("media backend: no MPRIS player yet"));
 
     pushMediaMetadata();
@@ -1731,6 +1766,7 @@ void Controller::startMirrorLink(const QString &localAddress)
     // No certificate here: MirrorLink has none to offer (the car shows an
     // uncertified phone only while parked).
     m_running = true;
+    m_quitTimer.stop();
     m_mlActive = true;
     emit runningChanged();
     launchBackendApps();
@@ -1864,6 +1900,10 @@ void Controller::startMirrorLinkSession(const QString &interface, const QString 
     });
     connect(session, &carfish::MirrorLinkSession::screenDisconnected, this, [this](const QString &reason) {
         appendLog(tr("MirrorLink: the car stopped showing the phone (%1)").arg(reason));
+        // It said "parked" (or not) on this connection only. The session goes
+        // on, and the next one has to say it again before a game may run.
+        m_games->stop();
+        m_screen->setDrivingStatus(-1);
     });
     connect(session, &carfish::MirrorLinkSession::blocked, this, [this](bool blocked, const QString &reason) {
         // Expected while moving: the phone has no CCC certificate.
@@ -2057,19 +2097,26 @@ void Controller::setState(const QString &state)
     emit stateChanged();
 }
 
-// Logs written before positions were blanked: blank them once, in place.
+// Logs written before positions and personal details were left out: blank them
+// once, in place. Only the owner may read them.
 void Controller::scrubOldLog()
 {
-    if (m_logLocation || m_settings.value(QStringLiteral("logScrubbed"), false).toBool())
+    const bool places = !m_logLocation && !m_settings.value(QStringLiteral("logScrubbed"), false).toBool();
+    const bool personal = !m_settings.value(QStringLiteral("logScrubbedPersonal"), false).toBool();
+    if (!places && !personal)
         return;
-    m_settings.setValue(QStringLiteral("logScrubbed"), true);
+    if (places)
+        m_settings.setValue(QStringLiteral("logScrubbed"), true);
+    m_settings.setValue(QStringLiteral("logScrubbedPersonal"), true);
     for (const QString &path : { kLogFile, kLogFile + QStringLiteral(".1") }) {
         QFile f(path);
         if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
             continue;
         const QString text = QString::fromUtf8(f.readAll());
         f.close();
-        const QString clean = redactLocation(text);
+        QString clean = places ? redactLocation(text) : text;
+        clean = redactPersonal(clean);
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
         if (clean != text && f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
             f.write(clean.toUtf8());
     }
@@ -2084,8 +2131,12 @@ void Controller::appendLog(const QString &rawLine)
         QFile::rename(kLogFile, kLogFile + QStringLiteral(".1"));
     }
     QFile f(kLogFile);
-    if (f.open(QIODevice::Append | QIODevice::Text))
+    const bool fresh = !f.exists();
+    if (f.open(QIODevice::Append | QIODevice::Text)) {
+        if (fresh)
+            f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
         QTextStream(&f) << QDateTime::currentDateTime().toString(Qt::ISODate) << QLatin1Char(' ') << line << QLatin1Char('\n');
+    }
     m_log.append(QTime::currentTime().toString(QStringLiteral("hh:mm:ss ")) + line);
     while (m_log.size() > kMaxLogLines)
         m_log.removeFirst();

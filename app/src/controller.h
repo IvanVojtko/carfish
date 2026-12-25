@@ -320,6 +320,7 @@ private:
     void leaveCar();        // end the session and its connection, and what holds only with a car
     void releaseCarScene(); // the session is over: end the car UI it left suspended
     void keepCarScene();    // the link dropped: keep the car UI, and its route, for a while
+    void closeForCar();
     void launchBackendApps();
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
     void savePreviewFrame(const QImage &rgba); // write the preview PNG (throttled)
@@ -335,6 +336,7 @@ private:
     bool m_resumeWireless = false;  // USB took over from wireless: go back if no car answers
     QString m_resumeDevice;         // ... to this device
     QTimer m_usbAutoTimer;
+    QTimer m_quitTimer;                 // closes an app that was opened for the car (closeForCar())
     mutable int m_hwPossible = -1;      // hwEncoderPossible(), -1 = not looked yet
     HwEncoderTest *m_hwTest = nullptr;  // the hardware encoder is being tried
     bool m_hwTestApply = false;

@@ -197,7 +197,7 @@ void PhoneManager::dial(const QString &number)
         return;
     }
     const QString provider = ids.first();
-    emit log(QStringLiteral("dial %1 via %2").arg(number, provider));
+    emit log(QStringLiteral("dialling via %1").arg(provider)); // not whom: the log gets shared
     QDBusPendingCall pc = m_mgr->asyncCall(QStringLiteral("dial"), provider, number);
     auto *w = new QDBusPendingCallWatcher(pc, this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *cw) {

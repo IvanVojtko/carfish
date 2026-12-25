@@ -12,6 +12,32 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   anything showed on the car's screen. A debugging aid of the protobuf library
   was built into Carfish and shared a few bytes of memory with the phone's
   graphics driver. It is no longer built in.
+- **A loose cable no longer closes Carfish.** Opened by the car and then
+  disconnected, Carfish closes itself after a moment. When the car came back
+  within that moment, it closed all the same and took the new connection with
+  it.
+- **Turns are no longer skipped where the route comes back close by.** With the
+  position some 20 m off, a parallel road or a loop that the route takes later
+  could count as reached: the turns in between were gone, and the trip could
+  end early. The car is now followed along the route, only as far as it can
+  have driven.
+- **Distance and time left go by the road,** not by the straight line to the
+  next turn. On winding roads both were too low, and before the first position
+  the first stretch counted twice.
+- **A stop without a route no longer spoils the trip.** When no route to a
+  charging stop could be had, the old turns went on under the new name, and
+  *Continue to …* was lost if its route failed. The trip now stays as it is
+  until the new route is there, and a note on the map says when there is none.
+- **Avoiding tolls, motorways or ferries survives a bad connection.** One failed
+  request was taken for "this server cannot avoid them", and they were ignored
+  until the next start.
+- **MirrorLink: "parked" ends with the connection.** A car that connected again
+  without saying whether it is parked was still taken for parked, which allows
+  games.
+- **The log no longer names people and places.** `~/carfish.log` held callers,
+  dialled numbers, searched places and the music playing. They are no longer
+  written, the first start removes them from the existing log, and only the
+  phone's user can read the file.
 
 ## 1.0.0-rc3 (2026-12-23)
 
