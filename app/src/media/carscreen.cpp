@@ -383,6 +383,14 @@ void CarScreen::setTrafficSlowOnly(bool on)
     emit trafficSlowOnlyChanged();
 }
 
+void CarScreen::setHidePlayer(bool on)
+{
+    if (m_hidePlayer == on)
+        return;
+    m_hidePlayer = on;
+    emit hidePlayerChanged();
+}
+
 void CarScreen::setTileSource(const TileSource &source)
 {
     if (m_tiles == source)
@@ -491,6 +499,16 @@ void CarScreen::setLastFix(const QPointF &fix)
         return;
     m_lastFix = fix;
     emit lastFixChanged();
+}
+
+void CarScreen::setEnergySource(bool electric, bool combustion)
+{
+    const bool evOnly = electric && !combustion, fuelOnly = combustion && !electric;
+    if (m_evElectric == evOnly && m_fuelOnly == fuelOnly)
+        return;
+    m_evElectric = evOnly;
+    m_fuelOnly = fuelOnly;
+    emit energyChanged();
 }
 
 void CarScreen::setEnergy(int levelPct, int rangeKm, bool electric, bool low)

@@ -132,6 +132,17 @@ CarPane {
                                           carScreen.uiScale = Math.round(value)
                 }
 
+                SectionHeader { text: "Music player" }
+                CarSwitch {
+                    objectName: "hidePlayer"
+                    automaticCheck: false
+                    checked: pane.ok && carScreen.hidePlayer === true
+                    text: "Hide the music player"
+                    description: "The map has the whole screen. The music button shows the player, "
+                                 + "a tap on the map hides it."
+                    onClicked: if (pane.ok) carScreen.hidePlayer = !checked
+                }
+
                 // Some countries enforce limits with a tolerance: how far
                 // over a posted limit the speed may go before it turns red.
                 SectionHeader { text: "Speed limit" }

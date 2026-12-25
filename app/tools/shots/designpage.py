@@ -56,6 +56,12 @@ TITLES = {
     "settings": "Settings",
     "settings-menubar": "Settings: where the menu bar docks",
     "settings-traffic": "Settings: only slow traffic",
+    "settings-player": "Settings: hide the music player",
+    "nav-noplayer": "The music player hidden: the map alone",
+    "media-noplayer": "The music button shows it, a tap on the map hides it again",
+    "nav-petrol": "A car that burns fuel: the trip card finds petrol stations",
+    "stations-petrol": "Petrol stations nearby",
+    "stop-petrol": "On the way to a petrol stop",
     "apps": "Apps",
     "games": "Entertainment (car not parked)",
 }
@@ -213,16 +219,18 @@ notes): the lanes to
 take in the highlight colour, the rest faint. A roundabout is drawn as one, with its exit number.</td></tr>
 <tr><td>Trip card</td><td>Glass, bottom. The time left, large, in the highlight colour (amber from three
 minutes of traffic delay, red from ten); then distance, arrival time and the battery at arrival; then
-end route, search and chargers as full-size buttons, well apart. On a narrow map it moves above the speed
+end route, search and stations as full-size buttons, well apart. The stations are chargers for an electric
+car and petrol stations for any other. On a narrow map it moves above the speed
 chip; beside now playing on a small screen it is the two lines alone.</td></tr>
 <tr><td>Notes</td><td>One-line glass cards above the trip card: a faster route (with a bar that runs down
-until the offer ends), a charging stop, a low battery at arrival (red).</td></tr>
+until the offer ends), a charging or petrol stop, a low battery at arrival (red).</td></tr>
 <tr><td>Speed chip</td><td>Glass, far bottom corner: the posted limit as a road sign and the speed beside
 it. The chip turns red above the limit plus the tolerance set in Settings.</td></tr>
 <tr><td>Now playing</td><td>A docked panel: a column at the far side where the area beside the rail is
 clearly wider than tall, a strip along its bottom where it is not, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
 and a wide play button in the highlight colour. Where a strip is too narrow for the title beside the
-buttons, it is higher and the buttons go under the title.</td></tr>
+buttons, it is higher and the buttons go under the title. <i>Hide the music player</i> in Settings leaves the
+bar out: the map is alone until the music button is tapped.</td></tr>
 <tr><td>Call bar</td><td>A call does not take the screen. A docked bar along the top of everything beside
 the rail says who it is, with answer and decline while it rings, mute and hang up after; the map, a pane,
 whatever was there gets that much lower. A tap on the bar opens the Phone pane, which shows the call in
@@ -312,7 +320,8 @@ queue, apps, rail cells, tabs</td></tr>
 <tr><td><code>Slider</code></td><td>Size, speed tolerance, light colour and brightness, seek</td></tr>
 <tr><td><code>Keypad</code></td><td>Dialling, and tones during a call</td></tr>
 <tr><td><code>Button</code>, <code>IconButton</code>, <code>Icon</code></td><td>Cancel, Close, route buttons,
-skip; all icons are theme icons (<code>image://theme/icon-m-…</code>)</td></tr>
+skip; the icons are theme icons (<code>image://theme/icon-m-…</code>), but for the petrol pump, which the theme
+lacks</td></tr>
 <tr><td><code>ColorPicker</code>, <code>InfoLabel</code>, <code>GlassItem</code>, <code>Label</code></td>
 <td>Light presets, empty states, the playing track's dot, all text</td></tr>
 </table>
@@ -336,6 +345,15 @@ draws in an offscreen frame</td></tr>
     add(p.grid(["wide-night-" + s for s in ("drive", "nav", "roundabout", "speeding", "map", "split", "nomedia", "queue")], "g2"))
     add("<h3>The map under a finger, and routes before they are driven</h3>")
     add(p.grid(["wide-night-" + s for s in ("panned", "overview", "pin", "preview")], "g2"))
+    add("""<h3>Stations on the way</h3><p>The car says what it runs on. An electric one gets chargers; any other
+gets petrol stations, and so does a car that does not say. <i>Where to?</i> lists both for a plug-in hybrid
+and for a car that does not say.</p>""")
+    add(p.grid(["wide-night-" + s for s in ("nav-petrol", "stations-petrol", "stop-petrol")], "g2"))
+    add("""<h3>Without the music player</h3><p>A switch in Settings, off by default. While it is on the player
+shows only when asked for.</p>""")
+    add(p.grid(["wide-night-nav-noplayer", "wide-night-media-noplayer", "wide-night-settings-player",
+                "ford-night-nav-noplayer"], "g2",
+               {"ford-night-nav-noplayer": "The same on an upright panel, 1042 × 1080"}))
     add("""<h3>Live traffic</h3><p>With a TomTom key the map colours the roads by how traffic moves.
 <i>Only slow traffic</i> in Settings leaves the roads that flow plain and colours just the slow ones, amber
 to red (closed roads stay grey): no colour means nothing to worry about.</p>""")
@@ -424,8 +442,9 @@ secondary. If everything is highlighted, nothing is.</li>
 <li><b>Use Silica's component when it has one</b>, and <code>CarSwitch</code> / <code>CarSlider</code> in
 place of <code>TextSwitch</code> / <code>Slider</code>. Avoid what needs an application window
 (<code>ComboBox</code>, <code>ViewPlaceholder</code>, dialogs, pulley menus).</li>
-<li><b>Icons are theme icons</b>, shown through <code>Icon</code> so they take the palette. Draw on a canvas
-only what the theme lacks, in palette colours, in car pixels.</li>
+<li><b>Icons are theme icons</b>, shown through <code>Icon</code> so they take the palette. What the theme
+lacks is drawn on a canvas in palette colours, in car pixels, or is a white PNG shown through <code>Icon</code>
+(<code>icon-m-fuel.png</code>).</li>
 <li><b>Text that can be long fades</b> (<code>truncationMode: TruncationMode.Fade</code>); nothing wraps into
 a neighbour.</li>
 <li><b>Over the map: glass, rounded, clear of the corners' occupants.</b> Docked things are flush with the

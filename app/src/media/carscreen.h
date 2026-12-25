@@ -76,6 +76,10 @@ class CarScreen : public QObject
     // that flow stay plain. Set on the car's Settings screen, persisted by the
     // Controller.
     Q_PROPERTY(bool trafficSlowOnly READ trafficSlowOnly WRITE setTrafficSlowOnly NOTIFY trafficSlowOnlyChanged)
+    // No now-playing bar under the full-screen map: the player shows only when
+    // its button in the menu bar is tapped, and goes with a tap on the map. Set
+    // on the car's Settings screen, persisted by the Controller.
+    Q_PROPERTY(bool hidePlayer READ hidePlayer WRITE setHidePlayer NOTIFY hidePlayerChanged)
     // Map tile URL template ({z}/{x}/{y}, optional {s}) and OSRM routing server
     // (or "tomtom" for TomTom's routing with the traffic key),
     // from the phone settings; always valid (the defaults when unset).
@@ -114,6 +118,9 @@ class CarScreen : public QObject
     Q_PROPERTY(int evRange READ evRange NOTIFY energyChanged)
     Q_PROPERTY(bool evElectric READ evElectric NOTIFY energyChanged)
     Q_PROPERTY(bool evLow READ evLow NOTIFY energyChanged)
+    // The car said that it burns fuel and has no plug. With evElectric false as
+    // well it is a plug-in hybrid, or a car that does not say what it runs on.
+    Q_PROPERTY(bool fuelOnly READ fuelOnly NOTIFY energyChanged)
     // The head unit's driving status (AAP DrivingStatus bitmask; 0 =
     // unrestricted) and what it means for the UI: parked is true only once the
     // car has reported "unrestricted" in this session. Until the first report,
@@ -179,6 +186,8 @@ public:
     void setTrafficEnabled(bool on);
     bool trafficSlowOnly() const { return m_trafficSlowOnly; }
     void setTrafficSlowOnly(bool on);
+    bool hidePlayer() const { return m_hidePlayer; }
+    void setHidePlayer(bool on);
     // Where the map's tiles come from: what the chosen provider offers.
     struct TileSource {
         QString url, nightUrl, hiUrl, hiNightUrl, attribution;
@@ -218,6 +227,9 @@ public:
     int evRange() const { return m_evRange; }
     bool evElectric() const { return m_evElectric; }
     bool evLow() const { return m_evLow; }
+    bool fuelOnly() const { return m_fuelOnly; }
+    // What the car runs on (Session::energySource), known before any level.
+    Q_INVOKABLE void setEnergySource(bool electric, bool combustion);
     Q_INVOKABLE void setEnergy(int levelPct, int rangeKm, bool electric, bool low);
     // Usable battery capacity (kWh) the user entered on the phone; AAP never
     // reports it. 0 = unknown. Used for the cluster battery forecast (Wh).
@@ -282,6 +294,7 @@ signals:
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void trafficSlowOnlyChanged();
+    void hidePlayerChanged();
     void tileUrlChanged();
     void routingUrlChanged();
     void mapHeadingUpChanged();
@@ -336,6 +349,7 @@ private:
     QString m_trafficKey;
     bool m_trafficEnabled = true;
     bool m_trafficSlowOnly = false;
+    bool m_hidePlayer = false;
     TileSource m_tiles;
     QString m_routingUrl;
     bool m_mapHeadingUp = false;
@@ -348,6 +362,7 @@ private:
     int m_evRange = -1;
     bool m_evElectric = false;
     bool m_evLow = false;
+    bool m_fuelOnly = false;
     int m_drivingStatus = -1;
     QObject *m_media = nullptr;
     QObject *m_apps = nullptr;

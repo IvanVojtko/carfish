@@ -223,6 +223,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("trafficSlowOnly"), m_screen->trafficSlowOnly());
         m_settings.sync();
     });
+    m_screen->setHidePlayer(m_settings.value(QStringLiteral("hidePlayer"), false).toBool());
+    connect(m_screen, &CarScreen::hidePlayerChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("hidePlayer"), m_screen->hidePlayer());
+        m_settings.sync();
+    });
     m_screen->setMapHeadingUp(mapHeadingUp());
     m_screen->setMapTilt(mapTilt());
     syncMapServers();
@@ -1659,6 +1664,9 @@ void Controller::startSession(carfish::Transport *transport)
     connect(m_games, &DoomGame::pausedChanged, m_session.data(), gameAudio);
     gameAudio();
 
+    // What the car runs on -> chargers or petrol stations on the map.
+    connect(m_session.data(), &carfish::Session::energySource,
+            m_screen, &CarScreen::setEnergySource);
     // Car fuel/energy level (EV battery + range) -> the map UI, for a
     // battery-at-arrival estimate alongside the ETA.
     connect(m_session.data(), &carfish::Session::energyStatus, m_screen,

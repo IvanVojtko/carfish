@@ -216,6 +216,7 @@ Item {
             carScreen.addRecentPlace("Hakaniemi Market Hall, Hämeentie 1, Helsinki", 60.1790, 24.9510)
             carScreen.setEnergy(72, 209, true, false)
             carScreen.speedTolerance = 5
+            carScreen.hidePlayer = false
             carScreen.takeSentDestination()
             main.acceptSent = true
             carScreen.uiScale = scene.uiScale
@@ -242,10 +243,13 @@ Item {
             carScreen.rightHandDrive = false   // not left mirrored for the next run
             carScreen.railSide = "auto"
             carScreen.trafficSlowOnly = false
+            carScreen.hidePlayer = false
             log("DONE"); return
         }
         if (scene.plan[scene.step] === "taps") {
-            // from a clean start: no call left over from a still before
+            // from a clean start: no call or petrol car left over from a still before
+            carScreen.setEnergySource(true, false)
+            carScreen.hidePlayer = false
             if (phoneBook.hasCall) phoneBook.hangup()
             main.searching = false; main.showQueue = false
             scene.tapAt = -1; tapper.start(); return
@@ -324,6 +328,21 @@ Item {
           ok: function() { return phonePane().tab === "contacts" } },
         { name: "rail: maps", act: function() { if (main.navigating) scene.map.clearRoute(); tapItem("rail-maps") },
           ok: function() { return main.activeApp === "maps" && main.mapExpanded } },
+        // the map alone: the player comes with its button, goes with a tap
+        { name: "player: the bar is there by default", act: function() {},
+          ok: function() { return main.medH > 0 && !!scene.find(main, "nowPlaying") } },
+        { name: "player: settings", act: function() { tapItem("rail-settings") },
+          ok: function() { return main.activeApp === "settings" } },
+        { name: "player: hide it", act: function() { tapItem("hidePlayer", 0.2, 0.3) },
+          ok: function() { return carScreen.hidePlayer === true } },
+        { name: "player: the map alone", ticks: 2, act: function() { tapItem("rail-maps") },
+          ok: function() { return main.freeH === main.ch && main.freeW === main.cw && !scene.find(main, "nowPlaying") } },
+        { name: "player: its button shows it", ticks: 2, act: function() { tapItem("rail-media") },
+          ok: function() { return !main.mapExpanded && main.activeApp === "media" && !!scene.find(main, "nowPlaying") } },
+        { name: "player: a tap on the map hides it", ticks: 2, act: function() { tapItem("mapTouch", 0.6, 0.45) },
+          ok: function() { return main.mapExpanded && main.activeApp === "maps" && !scene.find(main, "nowPlaying") } },
+        { name: "player: the bar is back", ticks: 2, act: function() { carScreen.hidePlayer = false; main.openApp("maps") },
+          ok: function() { return main.mapExpanded && main.medH > 0 && !!scene.find(main, "nowPlaying") } },
         // a call rings over the map: the bar, not the Phone pane
         { name: "call: rings over the map", act: function() { phoneBook.ring("040 555 0123", "Aino Virtanen", true) },
           ok: function() { return main.activeApp === "maps" && !!scene.find(main, "callAnswer") } },
@@ -370,6 +389,15 @@ Item {
                                                    : !main.mapExpanded } },
         { name: "route: the map again", act: function() { tapItem("rail-maps") },
           ok: function() { return main.mapExpanded } },
+        // the trip's third button: chargers for an electric car, else petrol
+        { name: "route: chargers", ticks: 2, act: function() { tapItem("trip-stations") },
+          ok: function() { return main.searching && main.nearby === "charging" } },
+        { name: "route: back from them", ticks: 2, act: function() { main.searching = false; carScreen.setEnergySource(false, true) },
+          ok: function() { return main.nearby === "" && main.stationKind === "fuel" && !main.mayCharge } },
+        { name: "route: petrol stations", ticks: 2, act: function() { tapItem("trip-stations") },
+          ok: function() { return main.searching && main.nearby === "fuel" } },
+        { name: "route: a car that does not say", ticks: 2, act: function() { main.searching = false; carScreen.setEnergySource(false, false) },
+          ok: function() { return main.stationKind === "fuel" && main.mayCharge } },
         { name: "route: overview", act: function() { tapItem("overview") },
           ok: function() { return scene.map.panned && scene.map._flatView } },
         { name: "route: back to the car", act: function() { tapItem("recenter") },
@@ -512,7 +540,10 @@ Item {
     // (CarMain's own state and functions), plus the sample backends.
     function apply(st) {
         main.searching = false; main.searchText = ""; main.showQueue = false
-        main.chargerMode = false; main.pickPlace = ""
+        main.nearby = ""; main.pickPlace = ""
+        carScreen.hidePlayer = st === "nav-noplayer" || st === "media-noplayer" || st === "settings-player"
+        // an electric car, but for the states of a petrol one
+        carScreen.setEnergySource(!/-petrol$/.test(st), /-petrol$/.test(st))
         main.mediaSrc = player
         if (phoneBook.hasCall) phoneBook.hangup()
         scene.restoreStep()
@@ -566,10 +597,16 @@ Item {
             main.openApp("maps"); main.openSearch()
             main.searchText = "kamp"; scene.map.search("kamp")
         }
-        else if (st === "chargers") { main.openApp("maps"); main.openChargers() }
+        // stations nearby: chargers, or what the trip's button gives a petrol car
+        else if (st === "stations" || st === "stations-petrol") { main.openApp("maps"); main.openStations(main.stationKind) }
+        else if (st === "search-petrol") { main.openApp("maps"); main.openSearch() }
+        else if (st === "nav-noplayer") { main.openApp("maps"); startRoute() }
+        else if (st === "media-noplayer") main.openApp("media")
+        else if (st === "nav-petrol" || st === "stop-petrol") { main.openApp("maps"); startRoute() }
         else if (st === "queue") { main.openApp("media"); main.showQueue = true }
         else if (st === "apps") main.openApp("apps")
-        else if (st === "settings" || st === "settings-menubar" || st === "settings-traffic") main.openApp("settings")
+        else if (st === "settings" || st === "settings-menubar" || st === "settings-traffic"
+                 || st === "settings-player") main.openApp("settings")
         else if (st === "games") main.openApp("games")
         else if (st === "phone") main.openApp("phone")
         else if (st === "phone-contacts" || st === "phone-contacts-search" || st === "phone-keypad")
@@ -609,6 +646,9 @@ Item {
             scene.map.fasterRoute = null
             scene.cutRouter()
             scene.map.navigateVia(QtPositioning.coordinate(60.1850, 24.9200), "Charging station, Mannerheimintie")
+        } else if (st === "stop-petrol") {
+            scene.map.fasterRoute = null
+            scene.map.navigateVia(QtPositioning.coordinate(60.1850, 24.9200), "Petrol station, Mannerheimintie", "fuel")
         } else if (st === "roundabout") {
             // the next maneuver as a roundabout, third exit, leaving to the left
             scene.map.fasterRoute = null
@@ -657,9 +697,10 @@ Item {
         }
         // Settings scrolled to the menu bar's edges or the traffic switch (and
         // back to the top for the plain still)
-        var sw = scene.find(main, st === "settings-traffic" ? "trafficSlowOnly" : "menubar-auto"), fl = sw ? sw.parent : null
+        var sw = scene.find(main, st === "settings-traffic" ? "trafficSlowOnly"
+                                  : st === "settings-player" ? "hidePlayer" : "menubar-auto"), fl = sw ? sw.parent : null
         while (fl && !(fl.contentY !== undefined && fl.contentItem)) fl = fl.parent
-        if (fl) fl.contentY = st !== "settings-menubar" && st !== "settings-traffic" ? 0
+        if (fl) fl.contentY = st !== "settings-menubar" && st !== "settings-traffic" && st !== "settings-player" ? 0
                               : Math.max(0, Math.min(fl.contentHeight - fl.height,
                                                      sw.mapToItem(fl.contentItem, 0, 0).y - sw.height))
         if (st === "search-results") {

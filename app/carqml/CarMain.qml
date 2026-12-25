@@ -148,11 +148,13 @@ Rectangle {
     readonly property real minibarH: Theme.itemSizeLarge
     readonly property bool medColumn: root.wideBox && !root.mapExpanded
     readonly property real medW: root.medColumn ? root.medColW : root.cw
+    // Some want the map alone (car Settings): no bar under it at all.
+    readonly property bool hidePlayer: root.hasCar && carScreen.hidePlayer === true
     // (A call's bar takes the place of the bar under a full-screen map in a
     // wide box: there is no height for both and the driving cards.)
     readonly property real medH: root.medColumn ? root.ch
                                  : !root.mapExpanded ? root.stripH
-                                 : (root.callBarShown && root.wideBox ? 0 : root.minibarH)
+                                 : (root.hidePlayer || (root.callBarShown && root.wideBox) ? 0 : root.minibarH)
     readonly property real medX: root.medColumn && !root.rhd ? root.cx + root.cw - root.medW : root.cx
     readonly property real medY: root.cy + root.ch - root.medH
 
@@ -210,16 +212,36 @@ Rectangle {
     property string activeApp: "maps"
     // Tap the map to expand it full-screen (media collapses to a bottom bar);
     // tap the bar to return to the split view.
-    property bool mapExpanded: false
+    // With the player hidden (hidePlayer) there is no bar: the map starts out
+    // expanded, the rail's music button brings the player up, and once it is
+    // gone again the map is what is open.
+    property bool mapExpanded: root.hidePlayer
+    onMapExpandedChanged: if (root.mapExpanded && root.hidePlayer && root.activeApp === "media") root.activeApp = "maps"
     // destination search / navigation (driven by TileMap)
     property bool searching: false
     property string searchText: ""
     // Saved-place picking: "home"/"work" while the search is choosing that
     // place (the next result tapped is saved instead of navigated to).
     property string pickPlace: ""
-    onSearchingChanged: if (!searching) { pickPlace = ""; chargerMode = false }
-    // The search pane is listing EV charging stations instead of geocoding.
-    property bool chargerMode: false
+    onSearchingChanged: if (!searching) { pickPlace = ""; nearby = "" }
+    // The search pane is listing stations nearby instead of geocoding:
+    // "charging" or "fuel" ("" = it is not).
+    property string nearby: ""
+    // What the trip's stop button looks for. A car that does not say what it
+    // runs on most likely burns something, and a plug-in hybrid can go on
+    // with fuel; the search pane lists chargers for both of them too.
+    readonly property string stationKind: root.hasCar && carScreen.evElectric ? "charging" : "fuel"
+    readonly property bool mayCharge: !root.hasCar || !carScreen.fuelOnly
+    readonly property var stationText: ({
+        charging: { title: "Charging stations nearby", busy: "Looking for chargers…",
+                    none: "No chargers found within 25 km", stop: "Charging stop", after: "After charging" },
+        fuel: { title: "Petrol stations nearby", busy: "Looking for petrol stations…",
+                none: "No petrol stations found within 25 km", stop: "Petrol stop", after: "After refuelling" }
+    })
+    // Silica has no petrol pump among its icons.
+    function stationIcon(kind) {
+        return kind === "fuel" ? Qt.resolvedUrl("icon-m-fuel.png") : "image://theme/icon-m-charging"
+    }
     property bool showQueue: false   // the play-queue / track-list pane
     readonly property var navMap: (realMap.status === Loader.Ready && realMap.item) ? realMap.item : null
     readonly property bool navigating: navMap ? navMap.navigating : false
@@ -249,10 +271,10 @@ Rectangle {
     function openSearch() {
         root.searching = true; root.mapExpanded = true
     }
-    function openChargers() {
+    function openStations(kind) {
         root.searchText = ""; root.pickPlace = ""
-        root.chargerMode = true; root.searching = true
-        if (root.navMap) root.navMap.findChargers()
+        root.nearby = kind; root.searching = true
+        if (root.navMap) root.navMap.findStations(kind)
     }
     onPickPlaceChanged: if (root.navMap) root.navMap.geocodeModel = [] // no stale results
     readonly property bool havePlaces: root.hasCar && carScreen.places !== undefined
@@ -322,7 +344,7 @@ Rectangle {
     // listed above the online results: instant, and they work offline.
     // Every typed word must appear in the place's name/label.
     function savedMatches(q) {
-        if (!root.havePlaces || root.pickPlace || root.chargerMode) return []
+        if (!root.havePlaces || root.pickPlace || root.nearby) return []
         var words = foldText(q).split(/\s+/).filter(function(w) { return w.length > 0 })
         if (!words.length || foldText(q).trim().length < 2) return []
         var here = root.navMap ? root.navMap.hereCoord() : null
@@ -450,7 +472,7 @@ Rectangle {
 
         NowPlaying {
             car: root
-            visible: root.onDash && !root.searching && !root.showQueue
+            visible: root.onDash && !root.searching && !root.showQueue && height > 0
             x: root.medX; y: root.medY; width: root.medW; height: root.medH
             Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
             Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }

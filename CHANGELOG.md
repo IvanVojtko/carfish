@@ -4,14 +4,30 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
-## Unreleased
+## 1.0.0-rc4 (2026-12-25)
+
+The fourth release candidate for 1.0.0: it fixes a crash that kept Carfish from
+starting in the car at all on some phones, keeps the turns right where a route
+passes close to itself, looks for petrol stations when the car is not electric,
+and can keep the music player off the map. The RPM is
+`carfish-1.0.0-rc4.aarch64.rpm`.
+
+### Changes
+- **Petrol stations for cars that burn fuel.** The third button on the trip card
+  always looked for chargers. It now looks for petrol stations, unless the car
+  says that it is electric. *Where to?* lists what fits the car, and both for a
+  plug-in hybrid or a car that does not say what it runs on.
+- **The map without the music player.** With *Hide the music player* in the car's
+  Settings on, the map has the whole screen. The music button in the menu bar
+  shows the player, and a tap on the map hides it again.
 
 ### Fixes
 - **No more crash on connecting on some phones** (#4). Carfish could close by
   itself just as the car opened its input channel, every time and before
   anything showed on the car's screen. A debugging aid of the protobuf library
   was built into Carfish and shared a few bytes of memory with the phone's
-  graphics driver. It is no longer built in.
+  graphics driver. It is no longer built in. Reproduced and fixed on a test
+  phone; not confirmed yet by those who reported it.
 - **A loose cable no longer closes Carfish.** Opened by the car and then
   disconnected, Carfish closes itself after a moment. When the car came back
   within that moment, it closed all the same and took the new connection with
@@ -38,6 +54,13 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   dialled numbers, searched places and the music playing. They are no longer
   written, the first start removes them from the existing log, and only the
   phone's user can read the file.
+
+### Known problems
+- **No sound in a second call made right after the first**, over wireless
+  Android Auto. The phone's sound server (PulseAudio) can crash as a call ends,
+  and a call started before it is back stays silent in the car and on the
+  phone. Wait about five seconds between calls. Seen on a Jolla Phone with
+  Sailfish OS 5.2.0.23; Carfish does not work around it yet.
 
 ## 1.0.0-rc3 (2026-12-23)
 

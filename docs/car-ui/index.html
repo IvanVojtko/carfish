@@ -76,16 +76,18 @@ notes): the lanes to
 take in the highlight colour, the rest faint. A roundabout is drawn as one, with its exit number.</td></tr>
 <tr><td>Trip card</td><td>Glass, bottom. The time left, large, in the highlight colour (amber from three
 minutes of traffic delay, red from ten); then distance, arrival time and the battery at arrival; then
-end route, search and chargers as full-size buttons, well apart. On a narrow map it moves above the speed
+end route, search and stations as full-size buttons, well apart. The stations are chargers for an electric
+car and petrol stations for any other. On a narrow map it moves above the speed
 chip; beside now playing on a small screen it is the two lines alone.</td></tr>
 <tr><td>Notes</td><td>One-line glass cards above the trip card: a faster route (with a bar that runs down
-until the offer ends), a charging stop, a low battery at arrival (red).</td></tr>
+until the offer ends), a charging or petrol stop, a low battery at arrival (red).</td></tr>
 <tr><td>Speed chip</td><td>Glass, far bottom corner: the posted limit as a road sign and the speed beside
 it. The chip turns red above the limit plus the tolerance set in Settings.</td></tr>
 <tr><td>Now playing</td><td>A docked panel: a column at the far side where the area beside the rail is
 clearly wider than tall, a strip along its bottom where it is not, a slim bar under a full-screen map. Cover, title, a seek slider when the player can seek,
 and a wide play button in the highlight colour. Where a strip is too narrow for the title beside the
-buttons, it is higher and the buttons go under the title.</td></tr>
+buttons, it is higher and the buttons go under the title. <i>Hide the music player</i> in Settings leaves the
+bar out: the map is alone until the music button is tapped.</td></tr>
 <tr><td>Call bar</td><td>A call does not take the screen. A docked bar along the top of everything beside
 the rail says who it is, with answer and decline while it rings, mute and hang up after; the map, a pane,
 whatever was there gets that much lower. A tap on the bar opens the Phone pane, which shows the call in
@@ -169,7 +171,8 @@ queue, apps, rail cells, tabs</td></tr>
 <tr><td><code>Slider</code></td><td>Size, speed tolerance, light colour and brightness, seek</td></tr>
 <tr><td><code>Keypad</code></td><td>Dialling, and tones during a call</td></tr>
 <tr><td><code>Button</code>, <code>IconButton</code>, <code>Icon</code></td><td>Cancel, Close, route buttons,
-skip; all icons are theme icons (<code>image://theme/icon-m-…</code>)</td></tr>
+skip; the icons are theme icons (<code>image://theme/icon-m-…</code>), but for the petrol pump, which the theme
+lacks</td></tr>
 <tr><td><code>ColorPicker</code>, <code>InfoLabel</code>, <code>GlassItem</code>, <code>Label</code></td>
 <td>Light presets, empty states, the playing track's dot, all text</td></tr>
 </table>
@@ -191,6 +194,13 @@ draws in an offscreen frame</td></tr>
 <div class="grid g2"><figure class=""><a href="img/wide-night-drive.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-drive.webp" alt="Map and music, navigating"></a><figcaption>Map and music, navigating</figcaption></figure><figure class=""><a href="img/wide-night-nav.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nav.webp" alt="Full map: lanes, a faster route on offer"></a><figcaption>Full map: lanes, a faster route on offer</figcaption></figure><figure class=""><a href="img/wide-night-roundabout.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-roundabout.webp" alt="Roundabout, third exit"></a><figcaption>Roundabout, third exit</figcaption></figure><figure class=""><a href="img/wide-night-speeding.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-speeding.webp" alt="Over the limit (40 posted, 5 tolerated)"></a><figcaption>Over the limit (40 posted, 5 tolerated)</figcaption></figure><figure class=""><a href="img/wide-night-map.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-map.webp" alt="Full map, no route"></a><figcaption>Full map, no route</figcaption></figure><figure class=""><a href="img/wide-night-split.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-split.webp" alt="Map and music, no route"></a><figcaption>Map and music, no route</figcaption></figure><figure class=""><a href="img/wide-night-nomedia.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nomedia.webp" alt="No music player open"></a><figcaption>No music player open</figcaption></figure><figure class=""><a href="img/wide-night-queue.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-queue.webp" alt="Play queue"></a><figcaption>Play queue</figcaption></figure></div>
 <h3>The map under a finger, and routes before they are driven</h3>
 <div class="grid g2"><figure class=""><a href="img/wide-night-panned.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-panned.webp" alt="The map dragged away from the car"></a><figcaption>The map dragged away from the car</figcaption></figure><figure class=""><a href="img/wide-night-overview.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-overview.webp" alt="The whole route that is left"></a><figcaption>The whole route that is left</figcaption></figure><figure class=""><a href="img/wide-night-pin.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-pin.webp" alt="A place picked by a long press"></a><figcaption>A place picked by a long press</figcaption></figure><figure class=""><a href="img/wide-night-preview.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-preview.webp" alt="Routes to a destination, before starting"></a><figcaption>Routes to a destination, before starting</figcaption></figure></div>
+<h3>Stations on the way</h3><p>The car says what it runs on. An electric one gets chargers; any other
+gets petrol stations, and so does a car that does not say. <i>Where to?</i> lists both for a plug-in hybrid
+and for a car that does not say.</p>
+<div class="grid g2"><figure class=""><a href="img/wide-night-nav-petrol.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nav-petrol.webp" alt="A car that burns fuel: the trip card finds petrol stations"></a><figcaption>A car that burns fuel: the trip card finds petrol stations</figcaption></figure><figure class=""><a href="img/wide-night-stations-petrol.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-stations-petrol.webp" alt="Petrol stations nearby"></a><figcaption>Petrol stations nearby</figcaption></figure><figure class=""><a href="img/wide-night-stop-petrol.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-stop-petrol.webp" alt="On the way to a petrol stop"></a><figcaption>On the way to a petrol stop</figcaption></figure></div>
+<h3>Without the music player</h3><p>A switch in Settings, off by default. While it is on the player
+shows only when asked for.</p>
+<div class="grid g2"><figure class=""><a href="img/wide-night-nav-noplayer.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nav-noplayer.webp" alt="The music player hidden: the map alone"></a><figcaption>The music player hidden: the map alone</figcaption></figure><figure class=""><a href="img/wide-night-media-noplayer.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-media-noplayer.webp" alt="The music button shows it, a tap on the map hides it again"></a><figcaption>The music button shows it, a tap on the map hides it again</figcaption></figure><figure class=""><a href="img/wide-night-settings-player.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-settings-player.webp" alt="Settings: hide the music player"></a><figcaption>Settings: hide the music player</figcaption></figure><figure class=""><a href="img/ford-night-nav-noplayer.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-night-nav-noplayer.webp" alt="The same on an upright panel, 1042 × 1080"></a><figcaption>The same on an upright panel, 1042 × 1080</figcaption></figure></div>
 <h3>Live traffic</h3><p>With a TomTom key the map colours the roads by how traffic moves.
 <i>Only slow traffic</i> in Settings leaves the roads that flow plain and colours just the slow ones, amber
 to red (closed roads stay grey): no colour means nothing to worry about.</p>
@@ -257,8 +267,9 @@ secondary. If everything is highlighted, nothing is.</li>
 <li><b>Use Silica's component when it has one</b>, and <code>CarSwitch</code> / <code>CarSlider</code> in
 place of <code>TextSwitch</code> / <code>Slider</code>. Avoid what needs an application window
 (<code>ComboBox</code>, <code>ViewPlaceholder</code>, dialogs, pulley menus).</li>
-<li><b>Icons are theme icons</b>, shown through <code>Icon</code> so they take the palette. Draw on a canvas
-only what the theme lacks, in palette colours, in car pixels.</li>
+<li><b>Icons are theme icons</b>, shown through <code>Icon</code> so they take the palette. What the theme
+lacks is drawn on a canvas in palette colours, in car pixels, or is a white PNG shown through <code>Icon</code>
+(<code>icon-m-fuel.png</code>).</li>
 <li><b>Text that can be long fades</b> (<code>truncationMode: TruncationMode.Fade</code>); nothing wraps into
 a neighbour.</li>
 <li><b>Over the map: glass, rounded, clear of the corners' occupants.</b> Docked things are flush with the
@@ -278,5 +289,5 @@ be touched.</li>
 phone), runs the installed build in preview mode once per screen size and look, walks through the states
 and fetches a PNG of each. The same scene can tap through the UI the way the car's touch screen does and
 reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder of stills into this page.</p>
-<footer>88 stills; page generated at commit f087882 (2026-12-22). Map data © OpenStreetMap contributors; traffic © TomTom.</footer>
+<footer>95 stills; page generated at commit 1139d70 (2026-12-25). Map data © OpenStreetMap contributors; traffic © TomTom.</footer>
 </main></body></html>
