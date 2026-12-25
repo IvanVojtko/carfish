@@ -10,6 +10,12 @@ import QtPositioning 5.0
 Item {
     id: tm
     clip: true
+    // What to say of a tile that failed: the server and the zoom. The rest of
+    // the address is where the car is, and can hold an API key.
+    function _tileName(url) {
+        var host = String(url).match(/^[a-z]+:\/\/[^\/?]+/), z = String(url).match(/\/(\d{1,2})\/\d+\/\d+/)
+        return (host ? host[0] : "?") + (z ? ", zoom " + z[1] : "")
+    }
     function mlog(s) { if (typeof carScreen !== "undefined" && carScreen) carScreen.log("map: " + s); else console.log("map: " + s) }
     property bool _tileErrLogged: false
     property bool _tilesOkLogged: false
@@ -644,7 +650,7 @@ Item {
                 })
                 geocodeModel = top.concat(out)
                 var near = geocodeModel.length ? Math.round(geocodeModel[0]._dist / 1000) : -1
-                mlog("geocode '" + text + "' -> " + _geoLocal.length + " local + "
+                mlog("geocode: " + _geoLocal.length + " local + "
                      + wide.length + " wide" + (near >= 0 ? " (first " + near + " km)" : ""))
             })
         })
@@ -2338,7 +2344,7 @@ Item {
             onStatusChanged: {
                 if (status === Image.Error && !tm._tileErrLogged) {
                     tm._tileErrLogged = true
-                    tm.mlog("TileMap tile ERROR: " + ("" + source).split("?")[0])   // no API key in the log
+                    tm.mlog("TileMap tile ERROR: " + tm._tileName(source))
                 } else if (status === Image.Ready && !tm._tilesOkLogged) {
                     tm._tilesOkLogged = true
                     tm.mlog("TileMap tiles loading OK")
@@ -2373,7 +2379,7 @@ Item {
                 opacity: status === Image.Ready ? 1 : 0
                 onStatusChanged: if (status === Image.Error && !tm._trafficErrLogged) {
                     tm._trafficErrLogged = true
-                    tm.mlog("traffic tile ERROR (check the TomTom key): " + ("" + source).split("?")[0])
+                    tm.mlog("traffic tile ERROR (check the TomTom key): " + tm._tileName(source))
                 }
             }
             // Slow roads only: the colours run from green over yellow (as much
