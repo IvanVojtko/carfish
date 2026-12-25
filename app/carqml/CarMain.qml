@@ -148,11 +148,13 @@ Rectangle {
     readonly property real minibarH: Theme.itemSizeLarge
     readonly property bool medColumn: root.wideBox && !root.mapExpanded
     readonly property real medW: root.medColumn ? root.medColW : root.cw
+    // Some want the map alone (car Settings): no bar under it at all.
+    readonly property bool hidePlayer: root.hasCar && carScreen.hidePlayer === true
     // (A call's bar takes the place of the bar under a full-screen map in a
     // wide box: there is no height for both and the driving cards.)
     readonly property real medH: root.medColumn ? root.ch
                                  : !root.mapExpanded ? root.stripH
-                                 : (root.callBarShown && root.wideBox ? 0 : root.minibarH)
+                                 : (root.hidePlayer || (root.callBarShown && root.wideBox) ? 0 : root.minibarH)
     readonly property real medX: root.medColumn && !root.rhd ? root.cx + root.cw - root.medW : root.cx
     readonly property real medY: root.cy + root.ch - root.medH
 
@@ -210,7 +212,11 @@ Rectangle {
     property string activeApp: "maps"
     // Tap the map to expand it full-screen (media collapses to a bottom bar);
     // tap the bar to return to the split view.
-    property bool mapExpanded: false
+    // With the player hidden (hidePlayer) there is no bar: the map starts out
+    // expanded, the rail's music button brings the player up, and once it is
+    // gone again the map is what is open.
+    property bool mapExpanded: root.hidePlayer
+    onMapExpandedChanged: if (root.mapExpanded && root.hidePlayer && root.activeApp === "media") root.activeApp = "maps"
     // destination search / navigation (driven by TileMap)
     property bool searching: false
     property string searchText: ""
@@ -466,7 +472,7 @@ Rectangle {
 
         NowPlaying {
             car: root
-            visible: root.onDash && !root.searching && !root.showQueue
+            visible: root.onDash && !root.searching && !root.showQueue && height > 0
             x: root.medX; y: root.medY; width: root.medW; height: root.medH
             Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
             Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }

@@ -11,6 +11,9 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   always looked for chargers. It now looks for petrol stations, unless the car
   says that it is electric. *Where to?* lists what fits the car, and both for a
   plug-in hybrid or a car that does not say what it runs on.
+- **The map without the music player.** With *Hide the music player* in the car's
+  Settings on, the map has the whole screen. The music button in the menu bar
+  shows the player, and a tap on the map hides it again.
 
 ### Fixes
 - **No more crash on connecting on some phones** (#4). Carfish could close by

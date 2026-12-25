@@ -383,6 +383,14 @@ void CarScreen::setTrafficSlowOnly(bool on)
     emit trafficSlowOnlyChanged();
 }
 
+void CarScreen::setHidePlayer(bool on)
+{
+    if (m_hidePlayer == on)
+        return;
+    m_hidePlayer = on;
+    emit hidePlayerChanged();
+}
+
 void CarScreen::setTileSource(const TileSource &source)
 {
     if (m_tiles == source)

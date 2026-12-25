@@ -76,6 +76,10 @@ class CarScreen : public QObject
     // that flow stay plain. Set on the car's Settings screen, persisted by the
     // Controller.
     Q_PROPERTY(bool trafficSlowOnly READ trafficSlowOnly WRITE setTrafficSlowOnly NOTIFY trafficSlowOnlyChanged)
+    // No now-playing bar under the full-screen map: the player shows only when
+    // its button in the menu bar is tapped, and goes with a tap on the map. Set
+    // on the car's Settings screen, persisted by the Controller.
+    Q_PROPERTY(bool hidePlayer READ hidePlayer WRITE setHidePlayer NOTIFY hidePlayerChanged)
     // Map tile URL template ({z}/{x}/{y}, optional {s}) and OSRM routing server
     // (or "tomtom" for TomTom's routing with the traffic key),
     // from the phone settings; always valid (the defaults when unset).
@@ -182,6 +186,8 @@ public:
     void setTrafficEnabled(bool on);
     bool trafficSlowOnly() const { return m_trafficSlowOnly; }
     void setTrafficSlowOnly(bool on);
+    bool hidePlayer() const { return m_hidePlayer; }
+    void setHidePlayer(bool on);
     // Where the map's tiles come from: what the chosen provider offers.
     struct TileSource {
         QString url, nightUrl, hiUrl, hiNightUrl, attribution;
@@ -288,6 +294,7 @@ signals:
     void trafficKeyChanged();
     void trafficEnabledChanged();
     void trafficSlowOnlyChanged();
+    void hidePlayerChanged();
     void tileUrlChanged();
     void routingUrlChanged();
     void mapHeadingUpChanged();
@@ -342,6 +349,7 @@ private:
     QString m_trafficKey;
     bool m_trafficEnabled = true;
     bool m_trafficSlowOnly = false;
+    bool m_hidePlayer = false;
     TileSource m_tiles;
     QString m_routingUrl;
     bool m_mapHeadingUp = false;

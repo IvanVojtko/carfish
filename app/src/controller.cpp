@@ -223,6 +223,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("trafficSlowOnly"), m_screen->trafficSlowOnly());
         m_settings.sync();
     });
+    m_screen->setHidePlayer(m_settings.value(QStringLiteral("hidePlayer"), false).toBool());
+    connect(m_screen, &CarScreen::hidePlayerChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("hidePlayer"), m_screen->hidePlayer());
+        m_settings.sync();
+    });
     m_screen->setMapHeadingUp(mapHeadingUp());
     m_screen->setMapTilt(mapTilt());
     syncMapServers();
