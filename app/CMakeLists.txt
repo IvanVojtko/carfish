@@ -127,6 +127,7 @@ add_executable(carfish
     src/apps/appregistry.cpp
     src/apps/mpriscontroller.cpp
     src/apps/phonemanager.cpp
+    src/apps/voiceassistant.cpp
     src/games/doomgame.cpp
     src/games/doomview.cpp
     src/media/videosource.cpp

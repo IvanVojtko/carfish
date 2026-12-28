@@ -26,6 +26,7 @@
 #include "media/hwencodertest.h"
 #include "media/mainvolume.h"
 #include "media/micreceiver.h"
+#include "apps/voiceassistant.h"
 #include "media/navbridge.h"
 #include "map/tileproviders.h"
 #include "map/tilestore.h"
@@ -1527,10 +1528,16 @@ void Controller::startSession(carfish::Transport *transport)
     // own screen until then. A wireless car already knows us (it was paired to
     // start the session), so its pairing is left alone.
     cfg.bluetoothPairing = m_mode == Usb;
-    // There is no voice assistant to listen yet, so the car's voice button
-    // must not open the cabin microphone. Recording it to a file is a test of
-    // the audio path, for whoever sets this by hand in carfish.conf.
+    // The car's voice button can belong to SailAssist, an assistant app that
+    // is not published yet: it then opens and closes the cabin microphone
+    // itself (VoiceAssistant). Off unless "voiceAssistant=true" is set by
+    // hand in carfish.conf and SailAssist is installed; without both the
+    // button has no effect, as before. Recording the microphone to a file
+    // instead is a test of the audio path, for whoever sets that by hand in
+    // carfish.conf.
     const bool recordMic = m_settings.value(QStringLiteral("recordMicrophone"), false).toBool();
+    const bool assistant = !recordMic && m_settings.value(QStringLiteral("voiceAssistant"), false).toBool()
+            && VoiceAssistant::installed();
     cfg.voiceKeyOpensMicrophone = recordMic;
     // Media audio from the phone's players ("none", for the desktop simulator:
     // no media audio channel at all).
@@ -1607,6 +1614,11 @@ void Controller::startSession(carfish::Transport *transport)
     m_sessionClock.start();
     connect(session, &carfish::Session::stateChanged, this, &Controller::setState);
     connect(session, &carfish::Session::logMessage, this, &Controller::appendLog);
+    if (assistant) {
+        auto *voice = new VoiceAssistant(session, m_mpris);
+        connect(voice, &VoiceAssistant::log, this, &Controller::appendLog);
+        appendLog(tr("voice button: handed to SailAssist"));
+    }
     // Steering-wheel media buttons drive the chosen media app over MPRIS.
     connect(session, &carfish::Session::mediaKey, m_mpris, &MprisController::handleMediaKey);
 
