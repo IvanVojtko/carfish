@@ -1419,6 +1419,11 @@ void Controller::start(int mode)
     m_running = true;
     m_quitTimer.stop();
     emit runningChanged();
+    // Every start, with its connection: a log without it could not tell a
+    // wired try that the car never answered from no try at all.
+    appendLog(tr("starting Android Auto: %1")
+                  .arg(mode == Wireless ? QStringLiteral("wireless (Bluetooth + WiFi)")
+                       : mode == Usb ? QStringLiteral("USB") : QStringLiteral("TCP server")));
 
     // Bring up the chosen navigation/media apps as backends for the car UI.
     launchBackendApps();
@@ -1959,6 +1964,12 @@ void Controller::startMirrorLinkSession(const QString &interface, const QString 
 
 void Controller::stop()
 {
+    // The Stop button leaves no other trace, and a session that ends without
+    // a reason in the log reads like a fault.
+    if (m_running)
+        appendLog(tr("stopped: %1").arg(mirrorLinkRunning() ? QStringLiteral("MirrorLink")
+                                        : m_session ? QStringLiteral("Android Auto was running")
+                                                    : QStringLiteral("Android Auto was still connecting")));
     m_usbReconnectPending = false;
     m_usbReconnects = 0; // the user's own Stop/Start gets the full retry budget again
     m_resumeWireless = false;

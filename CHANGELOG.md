@@ -4,6 +4,23 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### Fixes
+- **Wireless Android Auto connects again after the first session.** An app
+  opened from the car's launcher (or anything else Carfish started during a
+  wireless session) kept the Bluetooth channel to the car open after the
+  session had ended. Every new try then failed at once
+  (`br-connection-create-socket` in the log) until the car dropped Bluetooth.
+  Seen on a Jeep with Uconnect 5; not confirmed in the car yet.
+- **Touches land where the finger is on a Jeep Uconnect 5.** The car names a
+  touch panel of 800x480 and reports touches in the pixels of the picture it
+  shows (1920x640). Taps were off until one near the right and one near the
+  bottom edge had shown the panel to be too small.
+- **The log says why.** *Bluetooth is off on the phone* instead of BlueZ's code
+  alone, every start with its connection (wireless or USB), the Stop button,
+  and the status a car gives when it is asked for its WiFi too early.
+
 ## 1.0.0-rc4 (2026-12-25)
 
 The fourth release candidate for 1.0.0: it fixes a crash that kept Carfish from
