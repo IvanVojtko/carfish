@@ -183,6 +183,13 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     if (m_engine) {
         m_namFactory = new UaNetworkAccessManagerFactory;
         m_engine->setNetworkAccessManagerFactory(m_namFactory);
+        // Called on the image loader's thread.
+        UaNetworkAccessManager::setTileObserver([this](int source, const QString &host, bool traffic,
+                                                       int status, int error) {
+            QMetaObject::invokeMethod(this, "onTileAnswer", Qt::QueuedConnection, Q_ARG(int, source),
+                                      Q_ARG(QString, host), Q_ARG(bool, traffic), Q_ARG(int, status),
+                                      Q_ARG(int, error));
+        });
         // Offline map areas: the car map reads stored tiles from it, the
         // phone UI manages the downloads.
         m_engine->rootContext()->setContextProperty(QStringLiteral("tileStore"), m_tiles);
@@ -213,6 +220,7 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
     connect(m_leds, &LedController::log, this, &Controller::appendLog);
     // Push the saved TomTom traffic key + toggle and the map orientation to the car
     // map, and persist them when they are flipped from the on-map buttons.
+    migrateTomTomKey();
     m_screen->setTrafficKey(trafficKey());
     m_screen->setTrafficEnabled(trafficEnabled());
     connect(m_screen, &CarScreen::trafficEnabledChanged, this, [this] {
@@ -748,6 +756,7 @@ void Controller::setBtCarRule(const QString &address, const QString &rule)
 
 Controller::~Controller()
 {
+    UaNetworkAccessManager::setTileObserver(nullptr);
     stop();
 }
 
@@ -772,6 +781,23 @@ void Controller::migrateLegacySettings()
         m_settings.sync();
         appendLog(tr("migrated %1 setting(s) from the previous version").arg(copied));
     }
+}
+
+// The TomTom map could have a key of its own, which stayed behind when the key
+// under Live traffic was replaced: routing worked and the map did not. There is
+// one key now, the one under Live traffic; the map's is kept only where that
+// is empty.
+void Controller::migrateTomTomKey()
+{
+    const QString old = QStringLiteral("tileKeys/tomtom");
+    if (!m_settings.contains(old))
+        return;
+    const QString key = m_settings.value(old).toString().trimmed();
+    if (trafficKey().isEmpty() && !key.isEmpty())
+        m_settings.setValue(QStringLiteral("trafficKey"), key);
+    m_settings.remove(old);
+    m_settings.sync();
+    appendLog(tr("TomTom: one key for the map, routing and traffic now"));
 }
 
 int Controller::protocol() const
@@ -975,16 +1001,16 @@ QString Controller::trafficKey() const
     return m_settings.value(QStringLiteral("trafficKey")).toString();
 }
 
-void Controller::setTrafficKey(const QString &key)
+void Controller::setTrafficKey(const QString &text)
 {
+    const QString key = text.trimmed(); // pasted with a space, TomTom refuses it
     if (key == trafficKey())
         return;
     m_settings.setValue(QStringLiteral("trafficKey"), key);
     if (m_screen)
         m_screen->setTrafficKey(key);
     emit trafficKeyChanged();
-    // TomTom routing uses this key, and so does the TomTom map unless it
-    // was given its own.
+    // TomTom routing and the TomTom map use this key too.
     syncMapServers();
     emit routingUrlChanged();
     if (tileProvider() == QLatin1String(TileProviders::kTomTom))
@@ -1045,6 +1071,7 @@ void Controller::setTileProvider(const QString &id)
         return;
     m_settings.setValue(QStringLiteral("tileProvider"), known);
     m_settings.sync();
+    m_refusedTileKey.clear(); // chosen again: worth another try
     syncMapServers();
     emit tileProviderChanged();
     emit tileKeyChanged();
@@ -1053,10 +1080,59 @@ void Controller::setTileProvider(const QString &id)
 QString Controller::tileKey() const
 {
     const QString id = tileProvider();
-    const QString key = m_settings.value(QStringLiteral("tileKeys/") + id).toString();
-    if (key.isEmpty() && id == QLatin1String(TileProviders::kTomTom))
+    if (id == QLatin1String(TileProviders::kTomTom))
         return trafficKey();
-    return key;
+    return m_settings.value(QStringLiteral("tileKeys/") + id).toString();
+}
+
+QString Controller::tileKeyId() const
+{
+    return tileProvider() + QLatin1Char(' ') + tileKey();
+}
+
+// A refused key may work by the next start: a new one can take a while to
+// become valid, and a used-up quota comes back.
+void Controller::retryTileKey()
+{
+    m_tileFailures.clear();
+    if (m_refusedTileKey.isEmpty())
+        return;
+    m_refusedTileKey.clear();
+    syncMapServers();
+}
+
+void Controller::onTileAnswer(int source, const QString &host, bool traffic, int status, int error)
+{
+    // Asked for before the provider or its key changed.
+    if (!traffic && source != UaNetworkAccessManager::tileSource())
+        return;
+    if (status == 200 || status == 304) {
+        if (!traffic)
+            m_tileRefusals = 0;
+        return;
+    }
+    if (status >= 300 && status < 400)
+        return;
+    // Each kind of failure once per start: the host and the status, never
+    // the address (where the car is, and the key).
+    const QString what = traffic ? QStringLiteral("traffic tiles") : QStringLiteral("tiles");
+    const QString line = status ? QStringLiteral("map: %1: %2 answered HTTP %3").arg(what, host).arg(status)
+                                : QStringLiteral("map: %1: no answer from %2 (network error %3)")
+                                      .arg(what, host).arg(error);
+    if (!m_tileFailures.contains(line)) {
+        m_tileFailures.insert(line);
+        appendLog(line);
+    }
+    // A few in a row, as a single tile can be refused for reasons of its own.
+    if (traffic || (status != 401 && status != 403) || ++m_tileRefusals < 3)
+        return;
+    const TileProvider &p = TileProviders::find(tileProvider());
+    if (m_tileFallback || !p.needsKey())
+        return;
+    appendLog(QStringLiteral("map: %1 refuses the API key (HTTP %2): showing OpenStreetMap instead")
+                  .arg(p.name).arg(status));
+    m_refusedTileKey = tileKeyId();
+    syncMapServers();
 }
 
 bool Controller::tileHiRes() const
@@ -1078,6 +1154,10 @@ void Controller::setTileKey(const QString &key)
     const QString k = key.trimmed();
     if (k == tileKey())
         return;
+    if (tileProvider() == QLatin1String(TileProviders::kTomTom)) {
+        setTrafficKey(k);
+        return;
+    }
     m_settings.setValue(QStringLiteral("tileKeys/") + tileProvider(), k);
     syncMapServers();
     emit tileKeyChanged();
@@ -1126,8 +1206,8 @@ bool Controller::validTileUrl(const QString &url)
 }
 
 // What the car map uses: the chosen tile provider when it is usable (its key
-// is set, a custom URL is valid), else OpenStreetMap; the user's routing
-// server when set, else the default. The tile template also tells the
+// is set and not refused, a custom URL is valid), else OpenStreetMap; the
+// user's routing server when set, else the default. The tile template also tells the
 // network layer which requests are base-map tiles, so every provider's tiles
 // are cached, and the offline store which provider its downloads come from.
 void Controller::syncMapServers()
@@ -1137,6 +1217,8 @@ void Controller::syncMapServers()
     // {key} takes the API key; a custom URL may hold {r}, which becomes
     // "@2x" for double resolution and nothing otherwise.
     QString tiles, night, hi, hiNight;
+    bool refused = false;
+    m_tileRefusals = 0;
     if (p->id == QLatin1String(TileProviders::kCustom)) {
         if (validTileUrl(tileUrl())) {
             const QString custom = tileUrl().trimmed();
@@ -1155,7 +1237,8 @@ void Controller::syncMapServers()
         if (tiles.contains(QLatin1String("{key}"))) {
             const QString key = tileKey();
             const QString enc = QString::fromLatin1(QUrl::toPercentEncoding(key));
-            if (key.isEmpty())
+            refused = !key.isEmpty() && m_refusedTileKey == tileKeyId();
+            if (key.isEmpty() || refused)
                 tiles.clear();
             for (QString *t : { &tiles, &night, &hi, &hiNight })
                 t->replace(QLatin1String("{key}"), enc);
@@ -1211,8 +1294,9 @@ void Controller::syncMapServers()
     m_tiles->setSource(src);
     if (p->id == QLatin1String(TileProviders::kOsmScout))
         wakeOsmScout();
-    if (fallback != m_tileFallback) {
+    if (fallback != m_tileFallback || refused != m_tileKeyRefused) {
         m_tileFallback = fallback;
+        m_tileKeyRefused = refused;
         emit tileFallbackChanged();
     }
 }
@@ -1404,6 +1488,7 @@ void Controller::start(int mode)
     if (m_running)
         return;
     m_mode = mode;
+    retryTileKey();
     m_settings.setValue(QStringLiteral("mode"), mode);
     emit modeChanged();
 
@@ -1793,6 +1878,7 @@ void Controller::startMirrorLink(const QString &localAddress)
     m_running = true;
     m_quitTimer.stop();
     m_mlActive = true;
+    retryTileKey();
     emit runningChanged();
     launchBackendApps();
     appendLog(tr("MirrorLink (experimental) starting, Carfish %1").arg(version()));

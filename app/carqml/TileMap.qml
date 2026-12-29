@@ -37,6 +37,13 @@ Item {
              + " tiles=" + _tileCount
              + (last && (last.x !== 0 || last.y !== 0) ? " (from last position)" : ""))
     }
+    // The provider or its key changed while the map was up: the next tile
+    // result is about the new one.
+    onTileUrlChanged: {
+        if (_tileCount === 0) return
+        _tileErrLogged = false; _tilesOkLogged = false
+        mlog("tiles now from " + (tileUrl.match(/^[a-z]+:\/\/[^\/?]+/) || ["?"])[0])
+    }
     property real _fixSavedAt: 0   // when lastFix was last stored (ms)
 
     // Centre of the view. Defaults to Helsinki until GPS gets a fix. This is the

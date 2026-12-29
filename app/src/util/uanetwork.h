@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <atomic>
+#include <functional>
 
 #include "util/useragent.h"
 
@@ -61,18 +62,28 @@ public:
                 res << templateRegex(t);
         QMutexLocker lock(&tileMutex());
         tileRegex() = QRegularExpression(QStringLiteral("^(?:") + res.join(QLatin1Char('|')) + QStringLiteral(")$"));
+        tileSourceCount().fetch_add(1);
     }
+
+    // How map requests were answered: QtQuick's Image only says "error". Called
+    // on the thread that loads them, for each base-map tile of the provider in
+    // use and each traffic tile that did not come from the cache. source: which
+    // setTileTemplates() call the answer belongs to (tileSource() is the
+    // current one). status: the HTTP status, 0 when there was no answer.
+    using TileObserver = std::function<void(int source, const QString &host, bool traffic, int status, int error)>;
+    static void setTileObserver(const TileObserver &observer)
+    {
+        QMutexLocker lock(&observerMutex());
+        tileObserver() = observer;
+    }
+    static int tileSource() { return tileSourceCount().load(); }
 
     // Base-map tiles: the configured template, or ".../z/x/y.png" from a host
     // named like a tile server; never the traffic overlay.
     static bool isMapTile(const QUrl &url)
     {
-        {
-            QMutexLocker lock(&tileMutex());
-            if (tileRegex().isValid() && !tileRegex().pattern().isEmpty()
-                    && tileRegex().match(url.toString()).hasMatch())
-                return true;
-        }
+        if (matchesTemplate(url))
+            return true;
         const QString host = url.host();
         return url.path().endsWith(QLatin1String(".png"))
             && host.contains(QLatin1String("tile"))
@@ -80,6 +91,23 @@ public:
     }
 
 private:
+    static bool matchesTemplate(const QUrl &url)
+    {
+        QMutexLocker lock(&tileMutex());
+        return tileRegex().isValid() && !tileRegex().pattern().isEmpty()
+            && tileRegex().match(url.toString()).hasMatch();
+    }
+    static void reportAnswer(QNetworkReply *reply, bool traffic, int source)
+    {
+        // Dropped by the map (it moved on), or never sent.
+        if (reply->error() == QNetworkReply::OperationCanceledError
+                || reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool())
+            return;
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QMutexLocker lock(&observerMutex());
+        if (tileObserver())
+            tileObserver()(source, reply->url().host(), traffic, status, int(reply->error()));
+    }
     static QString templateRegex(const QString &tmpl)
     {
         QString re = QRegularExpression::escape(tmpl);
@@ -92,6 +120,9 @@ private:
     }
     static QMutex &tileMutex() { static QMutex m; return m; }
     static QRegularExpression &tileRegex() { static QRegularExpression r; return r; }
+    static QMutex &observerMutex() { static QMutex m; return m; }
+    static TileObserver &tileObserver() { static TileObserver o; return o; }
+    static std::atomic_int &tileSourceCount() { static std::atomic_int n{0}; return n; }
     static std::atomic_int &tileGrace() { static std::atomic_int d{kTileMaxAgeDays}; return d; }
 
 protected:
@@ -109,7 +140,15 @@ protected:
             req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                              stale ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
         }
-        return QNetworkAccessManager::createRequest(op, req, outgoingData);
+        const int source = tileSource();
+        const bool traffic = req.url().path().startsWith(QLatin1String("/traffic/map/"));
+        const bool watched = op == GetOperation && (traffic || matchesTemplate(req.url()));
+        QNetworkReply *reply = QNetworkAccessManager::createRequest(op, req, outgoingData);
+        if (watched)
+            connect(reply, &QNetworkReply::finished, reply, [reply, traffic, source] {
+                reportAnswer(reply, traffic, source);
+            });
+        return reply;
     }
 };
 

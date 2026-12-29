@@ -4,6 +4,7 @@
 #include <QDBusAbstractAdaptor>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QSettings>
 #include <QSize>
 #include <QElapsedTimer>
@@ -90,11 +91,14 @@ class Controller : public QObject
     // The map tile provider: one of tileProviders ([{id, name, about,
     // needsKey, keySite, installed}]) by id; tileKey is the API key of the
     // chosen one. A provider that can't be used yet (no key, a bad custom
-    // URL) leaves OpenStreetMap on the map: tileFallback is then true.
+    // URL) leaves OpenStreetMap on the map: tileFallback is then true. So does
+    // one whose server refuses the key: tileKeyRefused is then true as well.
+    // TomTom has one key for the map, routing and traffic: trafficKey.
     Q_PROPERTY(QVariantList tileProviders READ tileProviders CONSTANT)
     Q_PROPERTY(QString tileProvider READ tileProvider WRITE setTileProvider NOTIFY tileProviderChanged)
     Q_PROPERTY(QString tileKey READ tileKey WRITE setTileKey NOTIFY tileKeyChanged)
     Q_PROPERTY(bool tileFallback READ tileFallback NOTIFY tileFallbackChanged)
+    Q_PROPERTY(bool tileKeyRefused READ tileKeyRefused NOTIFY tileFallbackChanged)
     // Double-resolution tiles where the provider has them: the car map then
     // shows text and roads twice the size (on by default).
     Q_PROPERTY(bool tileHiRes READ tileHiRes WRITE setTileHiRes NOTIFY tileHiResChanged)
@@ -187,7 +191,7 @@ public:
     // rule: "wireless" or "off".
     Q_INVOKABLE void setBtCarRule(const QString &address, const QString &rule);
     QString trafficKey() const;
-    void setTrafficKey(const QString &key);
+    void setTrafficKey(const QString &text);
     bool trafficEnabled() const;
     void setTrafficEnabled(bool on);
     QVariantList tileProviders() const;
@@ -196,6 +200,7 @@ public:
     QString tileKey() const;
     void setTileKey(const QString &key);
     bool tileFallback() const { return m_tileFallback; }
+    bool tileKeyRefused() const { return m_tileKeyRefused; }
     bool tileHiRes() const;
     void setTileHiRes(bool on);
     QString tileUrl() const;
@@ -357,6 +362,11 @@ private:
     QStringList m_log;
     QString m_audioDevice;
     // Now playing for the car's own screens (MediaPlaybackStatusService).
+    void migrateTomTomKey();
+    QString tileKeyId() const;
+    void retryTileKey();
+    // An answer to a map or traffic tile request (see UaNetworkAccessManager).
+    Q_INVOKABLE void onTileAnswer(int source, const QString &host, bool traffic, int status, int error);
     void pushMediaStatus();
     void pushMediaMetadata();
     void loadCoverArt(const QString &url);
@@ -370,6 +380,10 @@ private:
     TileStore *m_tiles;          // offline map areas; QML "tileStore"
     DoomGame *m_games = nullptr; // Entertainment pane (DOOM); QML "games"
     bool m_tileFallback = false; // the chosen provider isn't usable, OpenStreetMap shows
+    bool m_tileKeyRefused = false; // ... because its server refused the key
+    QString m_refusedTileKey;    // that key, with its provider (see tileKeyId())
+    int m_tileRefusals = 0;      // refusals in a row, without a tile in between
+    QSet<QString> m_tileFailures; // tile failures in the log since the last start
     QQmlNetworkAccessManagerFactory *m_namFactory = nullptr; // sets the OSM User-Agent
     carfish::WirelessSetup *m_wireless = nullptr;
     carfish::UsbGadgetClient *m_usbHelper = nullptr; // wired AA: privileged gadget switch

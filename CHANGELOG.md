@@ -6,7 +6,18 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 
 ## Unreleased
 
+### Changes
+- **One TomTom key.** The TomTom map could keep a key of its own, and went on
+  using it when the key under *Live traffic* was replaced: routing worked and
+  the map stayed blue. The map, routing and live traffic now use the same key.
+  A key that was only given to the map moves to *Live traffic*.
+
 ### Fixes
+- **No more blue map when a key is refused.** When the map provider refuses the
+  API key, the car shows OpenStreetMap instead, and the settings page says so.
+  The key is tried again at the next start.
+- **The log says why map tiles fail**: the HTTP status the server answered
+  with, and when the map changes to another provider.
 - **Wireless Android Auto connects again after the first session.** An app
   opened from the car's launcher (or anything else Carfish started during a
   wireless session) kept the Bluetooth channel to the car open after the

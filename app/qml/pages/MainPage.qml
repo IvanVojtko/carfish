@@ -326,8 +326,12 @@ Page {
                 id: tileKeyField
                 width: parent.width
                 visible: tileBox.current.needsKey
-                label: controller.tileFallback
+                label: controller.tileKeyRefused
+                       ? qsTr("Key refused; OpenStreetMap is used meanwhile")
+                       : controller.tileFallback
                        ? qsTr("API key from %1; OpenStreetMap is used meanwhile").arg(tileBox.current.keySite)
+                       : tileBox.current.id === "tomtom"
+                       ? qsTr("TomTom API key, the same as under Live traffic")
                        : qsTr("API key (%1)").arg(tileBox.current.keySite)
                 placeholderText: qsTr("API key from %1").arg(tileBox.current.keySite)
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
