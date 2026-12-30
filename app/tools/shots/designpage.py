@@ -29,13 +29,16 @@ REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 TITLES = {
     "drive": "Map and music, navigating",
     "nav": "Full map: lanes, a faster route on offer",
+    "nav-bare": "Full map, the buttons put away by a tap",
     "roundabout": "Roundabout, third exit",
     "speeding": "Over the limit (40 posted, 5 tolerated)",
     "panned": "The map dragged away from the car",
+    "panned-bare": "The buttons put away, the map dragged",
     "overview": "The whole route that is left",
     "preview": "Routes to a destination, before starting",
     "pin": "A place picked by a long press",
     "map": "Full map, no route",
+    "map-bare": "Full map, no route, the buttons put away",
     "traffic": "Live traffic: every road coloured",
     "traffic-slow": "Live traffic: only slow traffic",
     "split": "Map and music, no route",
@@ -212,7 +215,9 @@ than wide, or on the edge picked in Settings: see <a href="#menubar">Menu bar po
 Apps and Settings at the far end. The open app has its icon in the highlight colour, a wash that fades
 away from the screen edge, and a bar at the edge.</td></tr>
 <tr><td>Map buttons</td><td>Round glass buttons in a column beside the rail: live traffic (when a key is set),
-the compass (north-up, heading-up, 3D), search. Zoom is a glass pill at the bottom of the column.</td></tr>
+the compass (north-up, heading-up, 3D), search. Zoom is a glass pill at the bottom of the column. A tap on
+the full map puts them all away, and another brings them back: see
+<a href="#bare">Only the map and the drive</a>.</td></tr>
 <tr><td>Turn card</td><td>Glass, top, beside the buttons. The arrow and the distance in the highlight colour,
 the street to turn onto in the primary colour. Lanes sit above when the route knows them (and the map is high enough for them over the
 notes): the lanes to
@@ -345,6 +350,17 @@ draws in an offscreen frame</td></tr>
     add(p.grid(["wide-night-" + s for s in ("drive", "nav", "roundabout", "speeding", "map", "split", "nomedia", "queue")], "g2"))
     add("<h3>The map under a finger, and routes before they are driven</h3>")
     add(p.grid(["wide-night-" + s for s in ("panned", "overview", "pin", "preview")], "g2"))
+    add("""<h3 id="bare">Only the map and the drive</h3><p>A tap on the full map puts its buttons away. The
+turn and the trip move to the edge where the column was, and the trip card is its two lines alone. Another tap
+brings the buttons back. If the map is dragged meanwhile, the way back to the car shows at the far side, above
+the speed. The buttons are always there beside now playing and in a route preview.</p>""")
+    add(p.grid(["small-night-nav", "small-night-nav-bare", "small-night-panned-bare", "wide-night-nav-bare"], "g2",
+               {"small-night-nav": "800 × 480: the buttons on show", "small-night-nav-bare": "After a tap on the map",
+                "small-night-panned-bare": "The map dragged: the way back to the car, above the speed",
+                "wide-night-nav-bare": "The same at 1920 × 720"}))
+    add(p.grid(["tall-night-nav", "tall-night-nav-bare"], "g4",
+               {"tall-night-nav": "720 × 1280: the buttons on show",
+                "tall-night-nav-bare": "After a tap: the trip fits beside the speed, the car sits lower"}))
     add("""<h3>Stations on the way</h3><p>The car says what it runs on. An electric one gets chargers; any other
 gets petrol stations, and so does a car that does not say. <i>Where to?</i> lists both for a plug-in hybrid
 and for a car that does not say.</p>""")

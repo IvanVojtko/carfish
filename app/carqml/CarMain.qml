@@ -217,6 +217,14 @@ Rectangle {
     // gone again the map is what is open.
     property bool mapExpanded: root.hidePlayer
     onMapExpandedChanged: if (root.mapExpanded && root.hidePlayer && root.activeApp === "media") root.activeApp = "maps"
+    // A tap on the full map puts the map's buttons away (traffic, compass,
+    // overview, zoom, the trip card's own) and the cards move to the edge in
+    // their place; another tap brings them back. The choice is kept while the
+    // app runs, but only the full map goes by it, and a route preview needs
+    // its taps for the routes: there the buttons are always on show.
+    property bool mapBare: false
+    readonly property bool mapControls: !root.mapBare || !root.mapExpanded
+                                        || (!!root.navMap && root.navMap.previewing)
     // destination search / navigation (driven by TileMap)
     property bool searching: false
     property string searchText: ""
@@ -425,8 +433,9 @@ Rectangle {
 
         // A finger on the map: a drag moves it (the car's marker stays on
         // its road, and a button comes up to go back to it), a long press
-        // picks the place under it, a tap in split view expands the map and
-        // a tap on a route of the preview chooses that one.
+        // picks the place under it. A tap in split view expands the map; on
+        // the full map it puts the buttons away or brings them back (mapBare),
+        // or chooses a route of the preview.
         MouseArea {
             id: mapTouch
             objectName: "mapTouch"
@@ -457,7 +466,10 @@ Rectangle {
             onClicked: {
                 if (moved || held) return
                 if (!root.mapExpanded) root.mapExpanded = true
-                else if (root.navMap) root.navMap.previewTapAt(mx(mouse.x), my(mouse.y))
+                else if (root.navMap && root.navMap.previewing) root.navMap.previewTapAt(mx(mouse.x), my(mouse.y))
+                // a near miss on a button (between two of them, or on the
+                // card around them) is not a tap on the map
+                else if (!root.mapControls || !mapChrome.childAt(mouse.x, mouse.y)) root.mapBare = !root.mapBare
             }
         }
 

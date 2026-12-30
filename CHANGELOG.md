@@ -7,6 +7,9 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 ## Unreleased
 
 ### Changes
+- **More map with a tap.** A tap on the full map puts its buttons away: traffic,
+  compass, overview, zoom and the buttons on the trip card. The next turn and
+  the trip move to the edge in their place. Another tap brings everything back.
 - **One TomTom key.** The TomTom map could keep a key of its own, and went on
   using it when the key under *Live traffic* was replaced: routing worked and
   the map stayed blue. The map, routing and live traffic now use the same key.

@@ -5,6 +5,8 @@ import Sailfish.Silica 1.0
 // buttons in a column at the driver's edge (traffic, compass, search, zoom),
 // beside them the search field or the turn and trip cards, and the speed at
 // the far bottom corner. All glass: the scheme's overlay colour, see-through.
+// A tap on the full map puts the buttons away (CarMain.mapBare): the cards then
+// move to the edge, where the column was.
 Item {
     id: chrome
     property var car
@@ -22,8 +24,11 @@ Item {
     readonly property bool trip: chrome.nav && !chrome.previewing && !chrome.pinned
     // Beside now playing on a small screen (CarMain.narrowSplit) the trip
     // card is the time and the distance alone: its buttons are on the full
-    // map, one tap away.
-    readonly property bool compact: !!chrome.car && chrome.car.medColumn && chrome.car.narrowSplit
+    // map, one tap away. The same with the map's buttons put away.
+    readonly property bool compact: !chrome.controls
+                                    || (!!chrome.car && chrome.car.medColumn && chrome.car.narrowSplit)
+    // The buttons are on show (the column, zoom, the trip card's).
+    readonly property bool controls: !chrome.car || chrome.car.mapControls
     // The trip card had to go above the speed chip (a narrow map): CarMain
     // then keeps the car in the gap between the turn card and the trip card.
     readonly property bool tripStacked: tripCard.visible && tripCard.stacked
@@ -36,9 +41,16 @@ Item {
     readonly property real cardRadius: Theme.paddingMedium
     // The button column, and the cards beside it.
     readonly property real colX: chrome.mirrored ? width - chrome.gap - chrome.btn : chrome.gap
+    // (With the buttons away a card still leaves a button's width free, at
+    // the far side: the way back to the car goes there.)
     readonly property real cardMaxW: width - chrome.btn - chrome.gap * 3
+    // The column's share of the width; `slide` is where the cards are on
+    // their way there.
+    readonly property real colW: chrome.controls ? chrome.btn + chrome.gap : 0
+    property real slide: chrome.colW
+    Behavior on slide { NumberAnimation { duration: 220; easing.type: Easing.InOutQuad } }
     function cardX(w) {
-        return chrome.mirrored ? width - chrome.gap * 2 - chrome.btn - w : chrome.gap * 2 + chrome.btn
+        return chrome.mirrored ? width - chrome.gap - chrome.slide - w : chrome.gap + chrome.slide
     }
     // Canvas drawings are painted in car pixels and scaled back, so they stay
     // sharp whatever the UI's scale.
@@ -149,7 +161,12 @@ Item {
     // --------------------------------------------------------- map buttons
     Column {
         id: mapButtons
+        objectName: "mapButtons"
         x: chrome.colX; y: chrome.gap
+        enabled: chrome.controls
+        opacity: chrome.controls ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { FadeAnimation { duration: 220 } }
         spacing: Theme.paddingMedium
 
         // traffic toggle: shown only when a TomTom key is configured.
@@ -235,14 +252,17 @@ Item {
 
     // Back to the car: there only while the map is somewhere else (dragged
     // there, or showing the whole route). Lit, so it is found at a glance.
+    // It also shows with the other buttons away, at the far side, over the
+    // speed: the cards have the near one.
     CarRoundButton {
         id: recenterBtn
         objectName: "recenter"
         car: chrome.car
         visible: chrome.panned && !chrome.previewing
         active: true
-        x: chrome.colX
-        y: zoomPill.y - height - Theme.paddingMedium
+        x: chrome.controls ? chrome.colX : (chrome.mirrored ? chrome.gap : chrome.width - width - chrome.gap)
+        y: (chrome.controls ? zoomPill.y : speedChip.visible ? speedChip.y : chrome.height - chrome.gap)
+           - height - Theme.paddingMedium
         icon.source: "image://theme/icon-m-whereami"
         onClicked: if (chrome.map) chrome.map.recenter()
         Rectangle {   // a ring in the highlight colour
@@ -256,7 +276,11 @@ Item {
     // zoom: a pill of + and - at the bottom of the button column.
     Rectangle {
         id: zoomPill
-        visible: chrome.map !== null
+        objectName: "zoomPill"
+        enabled: chrome.controls
+        opacity: chrome.controls ? 1 : 0
+        visible: chrome.map !== null && opacity > 0
+        Behavior on opacity { FadeAnimation { duration: 220 } }
         x: chrome.colX
         y: chrome.height - height - chrome.bottomGap
         width: chrome.btn; height: width * 2; radius: width / 2
@@ -408,6 +432,7 @@ Item {
     // highlight colour, and the street to turn onto.
     Rectangle {
         id: turnCard
+        objectName: "turnCard"
         visible: chrome.nav && !chrome.previewing
         x: chrome.cardX(width); y: chrome.gap
         width: Math.min(chrome.cardMaxW,
@@ -555,6 +580,7 @@ Item {
     // "distance · arrival · battery", and a row of route buttons.
     Rectangle {
         id: tripCard
+        objectName: "tripCard"
         visible: chrome.trip
         x: chrome.cardX(width)
         // Beside the speed chip when both fit along the bottom (most
@@ -562,7 +588,7 @@ Item {
         readonly property real natural: Math.max(chrome.compact ? 0 : tripBtns.width + Theme.paddingMedium * 2,
                                                  tripInfo.width + Theme.paddingLarge * 2)
         readonly property bool stacked: speedChip.visible
-                                        && natural > chrome.cardMaxW - speedChip.width - chrome.gap
+                                        && natural > chrome.width - chrome.colW - speedChip.width - chrome.gap * 3
         y: stacked ? speedChip.y - height - Theme.paddingMedium
                    : chrome.height - height - chrome.bottomGap
         width: Math.min(chrome.cardMaxW, natural)

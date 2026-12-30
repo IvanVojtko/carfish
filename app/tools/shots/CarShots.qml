@@ -251,7 +251,7 @@ Item {
             carScreen.setEnergySource(true, false)
             carScreen.hidePlayer = false
             if (phoneBook.hasCall) phoneBook.hangup()
-            main.searching = false; main.showQueue = false
+            main.searching = false; main.showQueue = false; main.mapBare = false
             scene.tapAt = -1; tapper.start(); return
         }
         scene.apply(scene.plan[scene.step])
@@ -398,6 +398,29 @@ Item {
           ok: function() { return main.searching && main.nearby === "fuel" } },
         { name: "route: a car that does not say", ticks: 2, act: function() { main.searching = false; carScreen.setEnergySource(false, false) },
           ok: function() { return main.stationKind === "fuel" && main.mayCharge } },
+        // the buttons go with a tap on the map, the cards take their place
+        { name: "buttons: a tap puts them away", ticks: 2, act: function() {
+              scene.cardAt = scene.find(main, "tripCard").x; tapItem("mapTouch", 0.7, 0.45) },
+          ok: function() { return main.mapBare && !scene.find(main, "zoomPill") && !scene.find(main, "mapButtons")
+                                  && !scene.find(main, "trip-clear") && !!scene.find(main, "turnCard")
+                                  && (scene.find(main, "tripCard").x < scene.cardAt) !== main.rhd } },
+        { name: "buttons: away, the map dragged", ticks: 3, act: function() {
+              var a = mapPoint(0.7, 0.5), b = mapPoint(0.6, 0.6)
+              carScreen.swipe(a.x, a.y, b.x, b.y, 500)
+              scene.fingerUpAt = Date.now() + 700 },
+          ok: function() { return Date.now() > scene.fingerUpAt && scene.map.panned && main.mapBare
+                                  && !!scene.find(main, "recenter") } },
+        { name: "buttons: away, back to the car", act: function() { tapItem("recenter") },
+          ok: function() { return !scene.map.panned && main.mapBare } },
+        { name: "buttons: there beside now playing", ticks: 2, act: function() { tapItem("rail-media") },
+          ok: function() { return !main.mapExpanded && !!scene.find(main, "zoomPill") } },
+        { name: "buttons: still away on the full map", ticks: 2, act: function() { tapItem("rail-maps") },
+          ok: function() { return main.mapExpanded && !scene.find(main, "zoomPill") } },
+        { name: "buttons: a tap brings them back", ticks: 2, act: function() { tapItem("mapTouch", 0.7, 0.45) },
+          ok: function() { return !main.mapBare && !!scene.find(main, "zoomPill") && !!scene.find(main, "trip-clear")
+                                  && scene.find(main, "tripCard").x === scene.cardAt } },
+        { name: "buttons: a near miss leaves them", ticks: 1, act: function() { tapItem("tripCard", 0.97, 0.06) },
+          ok: function() { return !main.mapBare && main.navigating } },
         { name: "route: overview", act: function() { tapItem("overview") },
           ok: function() { return scene.map.panned && scene.map._flatView } },
         { name: "route: back to the car", act: function() { tapItem("recenter") },
@@ -461,6 +484,7 @@ Item {
     property int tapAt: -1
     property int tapFails: 0
     property double fingerUpAt: 0
+    property real cardAt: 0        // where the trip card was, with the buttons there
     property int tapWaited: 0
     Timer {
         id: tapper; interval: 900; repeat: true
@@ -527,6 +551,7 @@ Item {
 
     function wantsRoute(st) {
         return st === "drive" || st === "nav" || st === "nav-plain" || st === "speeding" || st === "roundabout"
+               || st === "nav-bare" || st === "roundabout-bare" || st === "panned-bare"
                || st === "panned" || st === "overview" || st === "call-banner" || st === "call-bar"
                || st === "stop-asking" || st === "stop-failed"
     }
@@ -541,6 +566,7 @@ Item {
     function apply(st) {
         main.searching = false; main.searchText = ""; main.showQueue = false
         main.nearby = ""; main.pickPlace = ""
+        main.mapBare = /-bare$/.test(st)   // the map's buttons put away by a tap
         carScreen.hidePlayer = st === "nav-noplayer" || st === "media-noplayer" || st === "settings-player"
         // an electric car, but for the states of a petrol one
         carScreen.setEnergySource(!/-petrol$/.test(st), /-petrol$/.test(st))
@@ -560,7 +586,8 @@ Item {
         carScreen.trafficEnabled = true
         carScreen.trafficKey = traffic ? "stills" : ""
         if (st === "drive") { main.openApp("media"); startRoute() }
-        else if (st === "nav" || st === "speeding" || st === "roundabout") { main.openApp("maps"); startRoute() }
+        else if (st === "nav" || st === "speeding" || st === "roundabout"
+                 || st === "nav-bare" || st === "roundabout-bare" || st === "panned-bare") { main.openApp("maps"); startRoute() }
         else if (st === "stop-asking" || st === "stop-failed") { main.openApp("maps"); startRoute() }
         // after the charger: the way on, with no routing server in reach
         else if (st === "continue-failed") {
@@ -572,7 +599,7 @@ Item {
             scene.map.resumeTrip()
         }
         else if (st === "nav-plain") { main.openApp("maps"); startRoute() }
-        else if (st === "map") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
+        else if (st === "map" || st === "map-bare") { if (main.navigating) scene.map.clearRoute(); main.openApp("maps") }
         else if (st === "traffic" || st === "traffic-slow") {
             if (main.navigating) scene.map.clearRoute()
             main.openApp("maps")
@@ -628,7 +655,7 @@ Item {
     // Once the state has settled: the details that depend on what loaded.
     function dress(st) {
         var pane = null
-        if (st === "nav") {
+        if (st === "nav" || st === "nav-bare") {
             // lanes for the next turn, a faster route on offer, a posted limit
             var steps = scene.map._steps
             if (steps && steps.length)
@@ -649,7 +676,7 @@ Item {
         } else if (st === "stop-petrol") {
             scene.map.fasterRoute = null
             scene.map.navigateVia(QtPositioning.coordinate(60.1850, 24.9200), "Petrol station, Mannerheimintie", "fuel")
-        } else if (st === "roundabout") {
+        } else if (st === "roundabout" || st === "roundabout-bare") {
             // the next maneuver as a roundabout, third exit, leaving to the left
             scene.map.fasterRoute = null
             scene.map.speedLimit = 50; scene.map.speedLimitInferred = false
@@ -679,7 +706,7 @@ Item {
             // 47 km/h where 40 is posted, 5 km/h tolerated: over
             scene.map.fasterRoute = null
             scene.map.speedLimit = 40; scene.map.speedLimitInferred = false
-        } else if (st === "map" || st === "split" || st === "nomedia"
+        } else if (st === "map" || st === "map-bare" || st === "split" || st === "nomedia"
                    || st === "traffic" || st === "traffic-slow") {
             // no posted limit known: the chip holds the speed alone
             scene.map.speedLimit = -1
@@ -688,7 +715,7 @@ Item {
             // (a small screen gave the map the whole screen when the route
             // started: now playing as the driver would open it then)
             if (st === "drive") main.openApp("media")
-        } else if (st === "panned") {
+        } else if (st === "panned" || st === "panned-bare") {
             // the map dragged away from the car: the button to go back shows
             var a = scene.mapPoint(0.5, 0.5), b = scene.mapPoint(0.32, 0.66)
             scene.map.panBy(a.x, a.y, b.x, b.y)

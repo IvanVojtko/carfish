@@ -103,6 +103,8 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
   route.
   Drag the map to look around (a button brings it back to the car), long-press
   a place to route there, and see the whole remaining route with one tap.
+  A tap on the full map puts its buttons away for more room; another tap
+  brings them back.
 - **Destination search** via Nominatim (saved Home/Work and recent places first)
   and **routing** via OSRM, or via TomTom with live traffic (see below), drawn
   as a route line with a turn card; rerouting when you leave the route.
