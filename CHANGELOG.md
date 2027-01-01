@@ -4,7 +4,13 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
-## Unreleased
+## 1.0.0-rc5 (2027-01-01)
+
+The fifth release candidate for 1.0.0: the map works with OSM Scout Server 4,
+navigation goes on in tunnels, the car's own GPS can be used, the phone's signal
+and battery show under the clock, and the crash on closing the app is gone. It
+also has fixes for connecting again, for touch and for the sound at the start,
+after reports from several cars. The RPM is `carfish-1.0.0-rc5.aarch64.rpm`.
 
 ### Changes
 - **More map with a tap.** A tap on the full map puts its buttons away: traffic,
@@ -86,6 +92,13 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **The log says why.** *Bluetooth is off on the phone* instead of BlueZ's code
   alone, every start with its connection (wireless or USB), the Stop button,
   and the status a car gives when it is asked for its WiFi too early.
+
+### Known problems
+- **No sound in a second call made right after the first**, over wireless
+  Android Auto. The phone's sound server (PulseAudio) can crash as a call ends,
+  and a call started before it is back stays silent in the car and on the
+  phone. Wait about five seconds between calls. Seen on a Jolla Phone with
+  Sailfish OS 5.2.0.23; Carfish does not work around it yet.
 
 ## 1.0.0-rc4 (2026-12-25)
 
