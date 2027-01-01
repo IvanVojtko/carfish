@@ -128,10 +128,11 @@ describe the protocol in detail. Carfish adds the car UI, media and apps.
   servers and most free providers forbid them; the app says so instead of
   downloading.
 - **Whole countries with no connection** — choose *OSM Scout Server* as the map
-  to have the tiles drawn on the phone by
+  to have the map drawn on the phone from the data of
   [OSM Scout Server](https://github.com/rinigus/osmscout-server) (from Chum).
-  It needs that app's "raster tiles" profile, its fonts module and the map data
-  downloaded there (that data dates from 2023).
+  It needs that app's default profile (vector tiles) and the countries
+  downloaded there. Carfish draws the map itself, by day and by night, and
+  starts the server when needed. Tested with version 4.
 - **Your own routing server** — any OSRM-compatible server. Default: the public
   OSRM demo server; FOSSGIS routing (routing.openstreetmap.de) is one tap away.
 - **Live traffic** from TomTom, with your own free API key: the roads on the

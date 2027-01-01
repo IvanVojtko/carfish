@@ -144,7 +144,7 @@ Needs `python3-opencv`, `ffmpeg`/`ffplay`, `protoc` + `python-protobuf`.
 | Steering-wheel / hardware buttons (media, d-pad, voice, call) | working against fake HU; mapped to voice (mic) / MPRIS media / nav-key signals |
 | App picker: choose navigation + media apps (native or Android), remembered, auto-launched on connect | working (host); settings page + auto-launch |
 | Media backend: MPRIS (metadata + transport) → now-playing pane + media buttons | working on host vs a mock player; **Android Spotify MPRIS exposure to be confirmed on device** |
-| Navigation: native OSM map pane (QtLocation `Map` + GPS via QtPositioning) | working on host (online OSM tiles); routing/turn-by-turn still mock; OSM Scout Server offline = opt-in |
+| Navigation: native OSM map pane (QtLocation `Map` + GPS via QtPositioning) | working on host (online OSM tiles); routing/turn-by-turn still mock; OSM Scout Server offline = opt-in, drawn from its vector tiles (`src/map/osmscouttiles.h`; test: `tests/vectortiles`) |
 | TLS cert/key loaded from phone storage (never bundled) + credential inspector / status line | working |
 | Media audio (PulseAudio monitor → 48 kHz PCM, audio focus) | implemented, untested |
 | Wireless (BlueZ RFCOMM profile, WPP, connman join, TCP) | implemented, untested; needs a real HU or an aa-proxy/WirelessAndroidAutoDongle Pi |

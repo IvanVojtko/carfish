@@ -148,6 +148,9 @@ add_executable(carfish
     src/map/tilearea.cpp
     src/map/tileproviders.cpp
     src/map/tilestore.cpp
+    src/map/vectortile.cpp
+    src/map/vectorpainter.cpp
+    src/map/osmscouttiles.cpp
 )
 target_compile_definitions(carfish PRIVATE
     $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:QT_QML_DEBUG>

@@ -29,6 +29,7 @@
 #include "media/micreceiver.h"
 #include "apps/voiceassistant.h"
 #include "media/navbridge.h"
+#include "map/osmscouttiles.h"
 #include "map/tileproviders.h"
 #include "map/tilestore.h"
 #include "util/uanetwork.h"
@@ -191,6 +192,12 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
                                       Q_ARG(QString, host), Q_ARG(bool, traffic), Q_ARG(int, status),
                                       Q_ARG(int, error));
         });
+        // The map from OSM Scout Server, drawn here. Called on its threads.
+        m_engine->addImageProvider(QString::fromLatin1(OsmScoutTiles::kName),
+                                   new OsmScoutTiles(QStringLiteral("http://127.0.0.1:8553"),
+                                                     [this](OsmScoutTiles::Event event) {
+            QMetaObject::invokeMethod(this, "onOsmScout", Qt::QueuedConnection, Q_ARG(int, int(event)));
+        }));
         // Offline map areas: the car map reads stored tiles from it, the
         // phone UI manages the downloads.
         m_engine->rootContext()->setContextProperty(QStringLiteral("tileStore"), m_tiles);
@@ -767,6 +774,8 @@ void Controller::setBtCarRule(const QString &address, const QString &rule)
 Controller::~Controller()
 {
     UaNetworkAccessManager::setTileObserver(nullptr);
+    if (m_engine)
+        m_engine->removeImageProvider(QString::fromLatin1(OsmScoutTiles::kName));
     stop();
 }
 
@@ -1320,6 +1329,37 @@ void Controller::wakeOsmScout()
                                        QStringLiteral("/io/github/rinigus/OSMScoutServer"),
                                        QStringLiteral("io.github.rinigus.OSMScoutServer"),
                                        QStringLiteral("Connect")));
+}
+
+void Controller::onOsmScout(int event)
+{
+    switch (event) {
+    case OsmScoutTiles::NoServer:
+        // Comes every 10 s while tiles wait for it: closed by the user, or
+        // still starting.
+        if (!m_osmScoutDown)
+            appendLog(QStringLiteral("map: OSM Scout Server doesn't answer%1")
+                          .arg(TileProviders::osmScoutInstalled() ? QStringLiteral(", starting it")
+                                                                  : QStringLiteral(": it isn't installed")));
+        m_osmScoutDown = true;
+        wakeOsmScout();
+        break;
+    case OsmScoutTiles::Serving:
+        m_osmScoutDown = false;
+        appendLog(QStringLiteral("map: vector tiles from OSM Scout Server"));
+        break;
+    case OsmScoutTiles::PicturesOnly:
+        m_osmScoutDown = false;
+        appendLog(QStringLiteral("map: OSM Scout Server has picture tiles only, using those"));
+        break;
+    case OsmScoutTiles::NoTiles:
+        m_osmScoutDown = false;
+        appendLog(QStringLiteral("map: OSM Scout Server has no map tiles: choose its default profile"));
+        break;
+    case OsmScoutTiles::NoMapHere:
+        appendLog(QStringLiteral("map: OSM Scout Server has no detailed map for a part of the view"));
+        break;
+    }
 }
 
 double Controller::batteryCapacityKwh() const

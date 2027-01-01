@@ -158,18 +158,18 @@ static QVector<TileProvider> build()
         TileProvider p;
         p.id = QString::fromLatin1(kOsmScout);
         p.name = trp("OSM Scout Server (offline)");
-        p.url = QStringLiteral("http://127.0.0.1:8553/v1/tile?style=default&daylight=1&shift=0&scale=1&z={z}&x={x}&y={y}");
-        p.nightUrl = QStringLiteral("http://127.0.0.1:8553/v1/tile?style=default&daylight=0&shift=0&scale=1&z={z}&x={x}&y={y}");
-        p.hiUrl = QStringLiteral("http://127.0.0.1:8553/v1/tile?style=default&daylight=1&shift=0&scale=2&z={z}&x={x}&y={y}");
-        p.hiNightUrl = QStringLiteral("http://127.0.0.1:8553/v1/tile?style=default&daylight=0&shift=0&scale=2&z={z}&x={x}&y={y}");
+        // Drawn by Carfish from the server's vector tiles: see OsmScoutTiles.
+        p.url = QStringLiteral("image://osmscout/day/1/{z}/{x}/{y}");
+        p.nightUrl = QStringLiteral("image://osmscout/night/1/{z}/{x}/{y}");
+        p.hiUrl = QStringLiteral("image://osmscout/day/2/{z}/{x}/{y}");
+        p.hiNightUrl = QStringLiteral("image://osmscout/night/2/{z}/{x}/{y}");
         p.maxZoom = 19;
         p.attribution = QStringLiteral("© OpenStreetMap contributors");
         p.about = trp("Whole countries, drawn on the phone with no connection. Needs the OSM Scout "
-                      "Server app (Chum) with its raster tiles profile and the map data downloaded "
-                      "there; that data dates from 2023.");
+                      "Server app (Chum) with its default profile and the countries downloaded there.");
         p.offlineNote = trp("OSM Scout Server keeps its maps on the phone already: download "
                             "countries in its own app.");
-        p.lookAhead = 90;   // it draws each tile on request: ask early
+        p.lookAhead = 90;   // each tile is drawn on request: ask early
         list.append(p);
     }
     {

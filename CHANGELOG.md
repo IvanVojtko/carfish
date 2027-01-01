@@ -14,7 +14,6 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   using it when the key under *Live traffic* was replaced: routing worked and
   the map stayed blue. The map, routing and live traffic now use the same key.
   A key that was only given to the map moves to *Live traffic*.
-
 - **The phone's signal and battery under the clock.** One signal meter per SIM
   card, in slot order, with as many bars as the phone's own status bar shows. The
   battery is green while it charges, amber from 20% and red from 10%.
@@ -36,6 +35,15 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   Tested with simulated drives; not in a real tunnel yet.
 
 ### Fixes
+- **OSM Scout Server 4 works as the map.** Version 4 no longer draws map
+  pictures and only hands out vector tiles, so the map stayed empty. Carfish now
+  draws the map from those itself, with a day and a night style of its own, in
+  normal and double resolution. The server needs its default profile and the
+  countries downloaded; the map data is current now, where the old pictures came
+  from 2023. If the server is closed during a drive, Carfish starts it again and
+  the map fills in. An older server that only has the pictures should still be
+  used for those. Tested with version 4.0.1 in the emulator; not with a real
+  older version, and not in a car yet.
 - **No more blue map when a key is refused.** When the map provider refuses the
   API key, the car shows OpenStreetMap instead, and the settings page says so.
   The key is tried again at the next start.

@@ -317,6 +317,7 @@ private:
     void syncPreferredPlayer();
     void syncMapServers();                 // effective tile/routing URLs to the car map
     void wakeOsmScout();                   // start OSM Scout Server and keep it running
+    bool m_osmScoutDown = false;
     void setState(const QString &state);
     void scrubOldLog();
     void startSession(carfish::Transport *transport);
@@ -332,7 +333,7 @@ private:
     void migrateLegacySettings();          // carry pre-rename ("sailfishauto") settings over
     void savePreviewFrame(const QImage &rgba); // write the preview PNG (throttled)
 
-    QQmlEngine *m_engine;
+    QPointer<QQmlEngine> m_engine;     // the phone UI's goes before the controller
     QSettings m_settings;
     bool m_logLocation = false; // keep GPS positions in the log (setting logLocation)
     bool m_usbAuto = false;         // the running USB attempt was started by a cable plug
@@ -368,6 +369,7 @@ private:
     QString tileKeyId() const;
     void retryTileKey();
     // An answer to a map or traffic tile request (see UaNetworkAccessManager).
+    Q_INVOKABLE void onOsmScout(int event);      // an OsmScoutTiles::Event
     Q_INVOKABLE void onTileAnswer(int source, const QString &host, bool traffic, int status, int error);
     void pushMediaStatus();
     void pushMediaMetadata();
