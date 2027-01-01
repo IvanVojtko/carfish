@@ -31,6 +31,14 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   touch panel of 800x480 and reports touches in the pixels of the picture it
   shows (1920x640). Taps were off until one near the right and one near the
   bottom edge had shown the panel to be too small.
+- **A wired session ends with a goodbye.** Over USB, Stop (or closing the app)
+  dropped the last messages, so to the car the phone vanished in the middle of
+  Android Auto. A Suzuki with a Bosch head unit did not start Android Auto
+  again after that, over replugs and a phone restart. This may be why; not
+  confirmed in the car yet.
+- **Touches land where the finger is on that Suzuki.** The car names its
+  800x480 touch panel as 480x800. Until now *Car screen* had to be set to
+  *video frame* by hand.
 - **No more crash when the app is closed.** After a session Carfish crashed on
   almost every exit: Sailfish's graphics plugin gives the phone's pages and the
   car screen one shared object, and Qt deleted it twice. Closing it during a
