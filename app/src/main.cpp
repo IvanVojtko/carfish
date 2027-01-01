@@ -22,6 +22,8 @@
 
 #include <QDir>
 
+#include <dlfcn.h>
+
 // Headless mode runs a session without the phone UI, e.g. over SSH on the
 // phone or on a desktop PC against a fake head unit:
 //   carfish --headless --mode tcp-server --cert c.pem --key k.pem
@@ -113,10 +115,29 @@ static int runHeadless(QGuiApplication &app)
             app.exit(1);
     });
     const int ret = app.exec();
-    controller.stop();
+    controller.closeDown();
     AudioSource::finishPending(); // as in main()
     return ret;
 }
+
+#ifndef CARFISH_DESKTOP
+// Qt Quick asks for a scene graph context twice here: once for the phone UI
+// (QSGRenderLoop) and once for the car screen (QQuickRenderControl), and each
+// deletes its own in a cleanup routine that ~QGuiApplication runs. Sailfish's
+// scene graph plugin ("customcontext") gives both the same object, so the
+// second delete crashed every exit after a car screen had been made. Leave it
+// to the car screen's routine: the render loop, and the context when there was
+// no car screen, end with the process instead. Harmless with a fixed plugin
+// (https://github.com/sailfishos/qtscenegraph-adaptation/pull/5).
+// Looked up by name: the function is private to Qt Quick, and without it the
+// exit is merely as it was.
+static void keepRenderLoopCleanupFromCrashing()
+{
+    typedef void (*Cleanup)();
+    if (void *f = ::dlsym(RTLD_DEFAULT, "_ZN13QSGRenderLoop7cleanupEv"))
+        qRemovePostRoutine(reinterpret_cast<Cleanup>(f));
+}
+#endif
 
 int main(int argc, char *argv[])
 {
@@ -170,7 +191,7 @@ int main(int argc, char *argv[])
     // likely cause of the crash on exit after a drive.
     crashlog::setStage("ending the session");
     session.unregisterObject(QStringLiteral("/org/carfish/App"));
-    controller.stop();
+    controller.closeDown();
     // Closed while music played to the car: its streams go back to the phone's
     // own output now. The timer for that can't fire any more, and they stayed
     // on the silent capture sink, so the phone played without sound.
@@ -180,6 +201,7 @@ int main(int argc, char *argv[])
     crashlog::setStage("deleting the controller");
     owner.reset();
     crashlog::setStage("closing the Qt application");
+    keepRenderLoopCleanupFromCrashing();
     return ret;
 #endif
 }

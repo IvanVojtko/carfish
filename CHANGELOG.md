@@ -31,6 +31,11 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   touch panel of 800x480 and reports touches in the pixels of the picture it
   shows (1920x640). Taps were off until one near the right and one near the
   bottom edge had shown the panel to be too small.
+- **No more crash when the app is closed.** After a session Carfish crashed on
+  almost every exit: Sailfish's graphics plugin gives the phone's pages and the
+  car screen one shared object, and Qt deleted it twice. Closing it during a
+  session had a crash of its own, because the car screen was taken down after
+  the phone's pages.
 - **The log says why.** *Bluetooth is off on the phone* instead of BlueZ's code
   alone, every start with its connection (wireless or USB), the Stop button,
   and the status a car gives when it is asked for its WiFi too early.

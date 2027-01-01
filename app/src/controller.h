@@ -241,6 +241,8 @@ public:
     // machine, e.g. 127.0.0.1 for the library's tools/fake_ml_hu.py.
     Q_INVOKABLE void startMirrorLink(const QString &localAddress = QString());
     Q_INVOKABLE void stop();
+    // stop(), and the car UI with it at once: for the end of the application.
+    void closeDown();
     // Render the car UI off-car and dump frames to ~/carfish-preview.png,
     // so the projected screen (map etc.) can be inspected on the desk without a
     // head unit. No transport, no session, no credentials needed.

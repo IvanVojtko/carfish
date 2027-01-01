@@ -2074,6 +2074,16 @@ void Controller::stop()
     endSession(tr("stopped"));
 }
 
+// stop() leaves ending the car UI to the event loop (releaseCarScene()), and
+// after exec() there is none. The scene then lived on until the controller was
+// deleted, after the phone UI had taken the QML engine with it, and Silica
+// crashed on the way out (a user's log, closed during a session).
+void Controller::closeDown()
+{
+    stop();
+    m_screen->stop();
+}
+
 void Controller::startPreview(const QSize &size, int fps, int density)
 {
     // Render the car UI headlessly and save frames to a PNG so the projected
