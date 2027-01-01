@@ -159,10 +159,18 @@ Item {
         function setBrightness(b) { brightness = b }
     }
 
+    QtObject {
+        id: signalAndBattery
+        property var sims: [ { slot: 1, service: true, bars: 4 }, { slot: 2, service: true, bars: 2 } ]
+        property int battery: 76
+        property bool charging: false
+    }
+
     CarMain {
         id: main
         anchors.fill: parent
         mediaSrc: player
+        statusSrc: signalAndBattery
         phoneSrc: phoneBook
         ledsSrc: lights
         appsSrc: sampleApps
@@ -633,7 +641,7 @@ Item {
         else if (st === "queue") { main.openApp("media"); main.showQueue = true }
         else if (st === "apps") main.openApp("apps")
         else if (st === "settings" || st === "settings-menubar" || st === "settings-traffic"
-                 || st === "settings-player") main.openApp("settings")
+                 || st === "settings-player" || st === "settings-gps") main.openApp("settings")
         else if (st === "games") main.openApp("games")
         else if (st === "phone") main.openApp("phone")
         else if (st === "phone-contacts" || st === "phone-contacts-search" || st === "phone-keypad")
@@ -722,12 +730,14 @@ Item {
         } else if (st === "overview") {
             scene.map.showOverview()
         }
-        // Settings scrolled to the menu bar's edges or the traffic switch (and
+        // Settings scrolled to the menu bar's edges, the traffic switch... (and
         // back to the top for the plain still)
         var sw = scene.find(main, st === "settings-traffic" ? "trafficSlowOnly"
-                                  : st === "settings-player" ? "hidePlayer" : "menubar-auto"), fl = sw ? sw.parent : null
+                                  : st === "settings-player" ? "hidePlayer"
+                                  : st === "settings-gps" ? "gps-auto" : "menubar-auto"), fl = sw ? sw.parent : null
         while (fl && !(fl.contentY !== undefined && fl.contentItem)) fl = fl.parent
-        if (fl) fl.contentY = st !== "settings-menubar" && st !== "settings-traffic" && st !== "settings-player" ? 0
+        if (fl) fl.contentY = st !== "settings-menubar" && st !== "settings-traffic" && st !== "settings-player"
+                              && st !== "settings-gps" ? 0
                               : Math.max(0, Math.min(fl.contentHeight - fl.height,
                                                      sw.mapToItem(fl.contentItem, 0, 0).y - sw.height))
         if (st === "search-results") {

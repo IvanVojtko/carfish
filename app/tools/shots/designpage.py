@@ -58,6 +58,7 @@ TITLES = {
     "call-keypad": "In a call, keypad open",
     "settings": "Settings",
     "settings-menubar": "Settings: where the menu bar docks",
+    "settings-gps": "Settings: the car's GPS or the phone's",
     "settings-traffic": "Settings: only slow traffic",
     "settings-player": "Settings: hide the music player",
     "nav-noplayer": "The music player hidden: the map alone",
@@ -211,7 +212,8 @@ passenger.</li>
 <tr><th style="width:22%">Part</th><th>What it is</th></tr>
 <tr><td>Navigation rail</td><td>A docked panel at the driver's edge (along the bottom on a screen taller
 than wide, or on the edge picked in Settings: see <a href="#menubar">Menu bar position</a>), one
-<code>Theme.itemSizeMedium</code> thick. The time, then Maps, Music, Phone and Entertainment;
+<code>Theme.itemSizeMedium</code> thick. The time, under it the phone's mobile signal (one meter per SIM
+card) and battery, then Maps, Music, Phone and Entertainment;
 Apps and Settings at the far end. The open app has its icon in the highlight colour, a wash that fades
 away from the screen edge, and a bar at the edge.</td></tr>
 <tr><td>Map buttons</td><td>Round glass buttons in a column beside the rail: live traffic (when a key is set),
@@ -370,6 +372,11 @@ shows only when asked for.</p>""")
     add(p.grid(["wide-night-nav-noplayer", "wide-night-media-noplayer", "wide-night-settings-player",
                 "ford-night-nav-noplayer"], "g2",
                {"ford-night-nav-noplayer": "The same on an upright panel, 1042 × 1080"}))
+    add("""<h3>Whose GPS</h3><p>Many cars share their own position. By itself the map takes the car's while it
+agrees with the phone's, else the phone's; Settings can fix it to either, and says which one is in use.</p>""")
+    add(p.grid(["wide-night-settings-gps", "small-night-settings-gps"], "g2",
+               {"wide-night-settings-gps": "GPS position in Settings, 1920 × 720",
+                "small-night-settings-gps": "The same at 800 × 480"}))
     add("""<h3>Live traffic</h3><p>With a TomTom key the map colours the roads by how traffic moves.
 <i>Only slow traffic</i> in Settings leaves the roads that flow plain and colours just the slow ones, amber
 to red (closed roads stay grey): no colour means nothing to worry about.</p>""")

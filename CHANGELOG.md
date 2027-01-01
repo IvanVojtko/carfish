@@ -15,6 +15,9 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   the map stayed blue. The map, routing and live traffic now use the same key.
   A key that was only given to the map moves to *Live traffic*.
 
+- **The phone's signal and battery under the clock.** One signal meter per SIM
+  card, in slot order, with as many bars as the phone's own status bar shows. The
+  battery is green while it charges, amber from 20% and red from 10%.
 - **The car's own GPS.** Many cars share their position, often a better one than
   a phone's in a pocket. *GPS position* in the car's Settings has three choices:
   *Automatic*, *Always the car's* and *Always the phone's*. Automatic takes the

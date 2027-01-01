@@ -65,7 +65,8 @@ passenger.</li>
 <tr><th style="width:22%">Part</th><th>What it is</th></tr>
 <tr><td>Navigation rail</td><td>A docked panel at the driver's edge (along the bottom on a screen taller
 than wide, or on the edge picked in Settings: see <a href="#menubar">Menu bar position</a>), one
-<code>Theme.itemSizeMedium</code> thick. The time, then Maps, Music, Phone and Entertainment;
+<code>Theme.itemSizeMedium</code> thick. The time, under it the phone's mobile signal (one meter per SIM
+card) and battery, then Maps, Music, Phone and Entertainment;
 Apps and Settings at the far end. The open app has its icon in the highlight colour, a wash that fades
 away from the screen edge, and a bar at the edge.</td></tr>
 <tr><td>Map buttons</td><td>Round glass buttons in a column beside the rail: live traffic (when a key is set),
@@ -209,6 +210,9 @@ and for a car that does not say.</p>
 <h3>Without the music player</h3><p>A switch in Settings, off by default. While it is on the player
 shows only when asked for.</p>
 <div class="grid g2"><figure class=""><a href="img/wide-night-nav-noplayer.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-nav-noplayer.webp" alt="The music player hidden: the map alone"></a><figcaption>The music player hidden: the map alone</figcaption></figure><figure class=""><a href="img/wide-night-media-noplayer.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-media-noplayer.webp" alt="The music button shows it, a tap on the map hides it again"></a><figcaption>The music button shows it, a tap on the map hides it again</figcaption></figure><figure class=""><a href="img/wide-night-settings-player.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-settings-player.webp" alt="Settings: hide the music player"></a><figcaption>Settings: hide the music player</figcaption></figure><figure class=""><a href="img/ford-night-nav-noplayer.webp"><img loading="lazy" width="1042" height="1080" src="img/ford-night-nav-noplayer.webp" alt="The same on an upright panel, 1042 × 1080"></a><figcaption>The same on an upright panel, 1042 × 1080</figcaption></figure></div>
+<h3>Whose GPS</h3><p>Many cars share their own position. By itself the map takes the car's while it
+agrees with the phone's, else the phone's; Settings can fix it to either, and says which one is in use.</p>
+<div class="grid g2"><figure class=""><a href="img/wide-night-settings-gps.webp"><img loading="lazy" width="1920" height="720" src="img/wide-night-settings-gps.webp" alt="GPS position in Settings, 1920 × 720"></a><figcaption>GPS position in Settings, 1920 × 720</figcaption></figure><figure class=""><a href="img/small-night-settings-gps.webp"><img loading="lazy" width="800" height="480" src="img/small-night-settings-gps.webp" alt="The same at 800 × 480"></a><figcaption>The same at 800 × 480</figcaption></figure></div>
 <h3>Live traffic</h3><p>With a TomTom key the map colours the roads by how traffic moves.
 <i>Only slow traffic</i> in Settings leaves the roads that flow plain and colours just the slow ones, amber
 to red (closed roads stay grey): no colour means nothing to worry about.</p>
@@ -297,5 +301,5 @@ be touched.</li>
 phone), runs the installed build in preview mode once per screen size and look, walks through the states
 and fetches a PNG of each. The same scene can tap through the UI the way the car's touch screen does and
 reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder of stills into this page.</p>
-<footer>99 stills; page generated at commit 5a770ee (2026-12-29). Map data © OpenStreetMap contributors; traffic © TomTom.</footer>
+<footer>101 stills; page generated at commit 1468df2 (2027-01-01). Map data © OpenStreetMap contributors; traffic © TomTom.</footer>
 </main></body></html>

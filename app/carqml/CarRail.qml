@@ -3,7 +3,7 @@ import Sailfish.Silica 1.0
 
 // The navigation rail: a panel docked at one edge of the screen (car.railSide:
 // the driver's side, along the bottom on a tall screen, or where the car
-// Settings put it) with the time, the main apps, then the app launcher and
+// Settings put it) with the time and the phone's signal and battery, the main apps, then the app launcher and
 // settings at the far end. The open app is marked the Silica way: its icon in
 // the highlight colour over a wash, with a glowing bar at the screen edge.
 Item {
@@ -27,8 +27,10 @@ Item {
         { key: "settings", icon: "image://theme/icon-m-setting" }
     ]
     readonly property int count: mainApps.length + endApps.length
-    // The clock's share of the rail, then equal cells for the buttons.
-    readonly property real clockL: vertical ? Theme.itemSizeSmall : Theme.itemSizeLarge
+    // The clock's share of the rail (with the phone's status under it), then
+    // equal cells for the buttons.
+    readonly property real clockL: vertical ? Theme.itemSizeSmall + (phoneStatusRow.visible ? phoneStatusRow.height : 0)
+                                            : Math.max(Theme.itemSizeLarge, phoneStatusRow.visible ? phoneStatusRow.width + 2 * Theme.paddingMedium : 0)
     readonly property real cell: Math.floor(Math.min(vertical ? Theme.itemSizeSmall + Theme.paddingSmall
                                                               : Theme.itemSizeMedium,
                                                      ((vertical ? height : width) - clockL) / (count + 0.3)))
@@ -53,9 +55,16 @@ Item {
         Timer { interval: 10000; running: true; repeat: true; onTriggered: clock.now = new Date() }
         x: rail.vertical ? (parent.width - width) / 2
                          : (rail.mirrored ? parent.width - rail.clockL : 0) + (rail.clockL - width) / 2
-        y: rail.vertical ? (rail.clockL - height) / 2 : (parent.height - height) / 2
+        y: ((rail.vertical ? rail.clockL : parent.height)
+            - height - (phoneStatusRow.visible ? phoneStatusRow.height : 0)) / 2
         font.pixelSize: Theme.fontSizeMedium
         text: Qt.formatTime(now, "H:mm")
+    }
+    PhoneStatusRow {
+        id: phoneStatusRow
+        car: rail.car
+        narrow: rail.vertical
+        anchors { horizontalCenter: clock.horizontalCenter; top: clock.bottom }
     }
 
     Component {

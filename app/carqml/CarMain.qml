@@ -43,6 +43,7 @@ Rectangle {
     property var phoneSrc: (typeof phone !== "undefined") ? phone : null
     property var appsSrc: (typeof appList !== "undefined") ? appList : null
     property var ledsSrc: (typeof leds !== "undefined") ? leds : null
+    property var statusSrc: (typeof phoneStatus !== "undefined") ? phoneStatus : null
     property var gamesSrc: (typeof games !== "undefined") ? games : null
     readonly property bool hasCar: typeof carScreen !== "undefined" && !!carScreen
     readonly property bool hasMedia: !!root.mediaSrc && root.mediaSrc.hasPlayer

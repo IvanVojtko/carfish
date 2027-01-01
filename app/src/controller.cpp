@@ -16,6 +16,7 @@
 #include "apps/appregistry.h"
 #include "apps/mpriscontroller.h"
 #include "apps/phonemanager.h"
+#include "apps/phonestatus.h"
 #include "games/doomgame.h"
 #include "led/ledcontroller.h"
 #include "media/audiosource.h"
@@ -194,6 +195,10 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         // phone UI manages the downloads.
         m_engine->rootContext()->setContextProperty(QStringLiteral("tileStore"), m_tiles);
     }
+    // Mobile signal and battery, under the clock on the car's screen.
+    if (m_engine)
+        m_engine->rootContext()->setContextProperty(
+            QStringLiteral("phoneStatus"), new PhoneStatus(QDBusConnection::systemBus(), this));
     // Entertainment: DOOM, playable only while the car reports it is parked.
     // The parked state comes from the head unit's driving-status sensor.
     m_games = new DoomGame(this);
