@@ -18,10 +18,17 @@
 #   LOOKS     night day rhd, or an edge for the menu bar
 #             (night): left right top bottom   (default: night day)
 #   UI_SCALE  the car Settings' size, percent  (default 100)
-#   TRAFFIC   a folder of saved TomTom flow tiles at zoom 15 around the sample
-#             position, flow-<style>-15-<x>-<y>.png with <style> relative and
+#   TRAFFIC   a folder of saved TomTom flow tiles around the sample position,
+#             flow-<style>-<z>-<x>-<y>.png with <style> relative and
 #             reduced-sensitivity: adds the states traffic, traffic-slow and
-#             settings-traffic (left out without it; no key is needed here)
+#             settings-traffic (left out without it; no key is needed here).
+#             <z> is 15, or 14 with tileSize=512 on a map in double resolution
+#             (TomTom's)
+#
+# The map is the one set in the device's Carfish settings. The design page's
+# stills use TomTom's: tileProvider=tomtom and trafficKey=<key> in carfish.conf
+# there, with an empty routingUrl= to keep the sample routes on the public
+# server. Take the key out again afterwards.
 #
 # The stills show a fixed sample position in Helsinki and made-up contacts:
 # the scene switches the map to drive.nmea before it routes anywhere.

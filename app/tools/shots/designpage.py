@@ -490,7 +490,7 @@ phone), runs the installed build in preview mode once per screen size and look, 
 and fetches a PNG of each. The same scene can tap through the UI the way the car's touch screen does and
 reports what reacted. <code>app/tools/shots/designpage.py</code> turns a folder of stills into this page.</p>""")
 
-    add('<footer>%d stills%s. Map data © OpenStreetMap contributors; traffic © TomTom.</footer>'
+    add('<footer>%d stills%s. Maps and traffic © TomTom; routes, places and stations © OpenStreetMap contributors.</footer>'
         % (len(p.used), ("; page generated at commit %s (%s)" % (rev, date)) if rev else ""))
 
     doc = ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
