@@ -236,7 +236,7 @@ Item {
         var back = _zoomBack
         _zoomBack = -1
         _flatView = false
-        if (gps.position.latitudeValid && gps.position.longitudeValid) {
+        if (_fix.latitudeValid && _fix.longitudeValid) {
             centerLat = _carLat; centerLon = _carLon
             _rLat = _carLat; _rLon = _carLon
         }
@@ -349,7 +349,7 @@ Item {
             }
             if (best > offRouteM) q = here   // off the route: use where we are
         }
-        // A copy: `here` is gps.position.coordinate, a live reference that
+        // A copy: `here` may be the GPS position's coordinate, a live reference that
         // follows the GPS. Stored as is, the distance since the last lookup
         // stayed 0 and the limit never updated after the first one.
         _limitBusy = true; _limitAt = _copyCoord(here); _limitTime = now
@@ -630,8 +630,8 @@ Item {
         var gen = ++_geoGen
         if (!text || text.length < 2) { geocodeModel = []; searching = false; _geoPending = null; return }
         searching = true
-        var here = (gps.position.latitudeValid && gps.position.longitudeValid)
-                   ? gps.position.coordinate : QtPositioning.coordinate(centerLat, centerLon)
+        var here = (_fix.latitudeValid && _fix.longitudeValid)
+                   ? _fix.coordinate : QtPositioning.coordinate(centerLat, centerLon)
         var q = "&q=" + encodeURIComponent(text)
         var base = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&addressdetails=1"
         _geoSend(base + "&bounded=1&viewbox=" + _geoBox(here, 0.3) + q, function(arr) {
@@ -949,14 +949,14 @@ Item {
     // Current travel heading (degrees, 0=N) when GPS reports one, else -1.
     // Where we are (GPS, else the map centre).
     function hereCoord() {
-        return (gps.position.latitudeValid && gps.position.longitudeValid)
-               ? _copyCoord(gps.position.coordinate) : QtPositioning.coordinate(centerLat, centerLon)
+        return (_fix.latitudeValid && _fix.longitudeValid)
+               ? _copyCoord(_fix.coordinate) : QtPositioning.coordinate(centerLat, centerLon)
     }
-    // gps.position.coordinate is a live reference that follows the GPS: copy
+    // The GPS position's coordinate is a live reference that follows the GPS: copy
     // it before keeping it anywhere.
     function _copyCoord(c) { return QtPositioning.coordinate(c.latitude, c.longitude) }
     function _headingNow() {
-        return gps.position.directionValid ? gps.position.direction : -1
+        return _fix.directionValid ? _fix.direction : -1
     }
 
     // What to keep off the route (car Settings): "toll", "motorway", "ferry",
@@ -1105,7 +1105,7 @@ Item {
              + from.latitude.toFixed(6) + "," + from.longitude.toFixed(6) + ":"
              + to.latitude.toFixed(6) + "," + to.longitude.toFixed(6)
              + "/json?key=" + encodeURIComponent(trafficKey)
-             + "&traffic=true&travelMode=car&instructionsType=coded&sectionType=traffic&sectionType=lanes"
+             + "&traffic=true&travelMode=car&instructionsType=coded&sectionType=traffic&sectionType=lanes&sectionType=tunnel"
              + av + params
     }
     // "HTTP 403, Forbidden" for the log; never the request itself (its key).
@@ -1137,10 +1137,11 @@ Item {
             var pts = legs[l].points || []
             for (i = 0; i < pts.length; i++) coords.push([pts[i].longitude, pts[i].latitude])
         }
-        var sum = r.summary || {}, secs = r.sections || [], lanes = [], jams = []
+        var sum = r.summary || {}, secs = r.sections || [], lanes = [], jams = [], tunnels = []
         for (i = 0; i < secs.length; i++) {
             var sc = secs[i]
             if (sc.sectionType === "LANES") lanes.push(sc)
+            else if (sc.sectionType === "TUNNEL") tunnels.push({ a: sc.startPointIndex, b: sc.endPointIndex })
             else if (sc.sectionType === "TRAFFIC" && sc.endPointIndex > sc.startPointIndex
                      && (sc.simpleCategory === "JAM" || sc.delayInSeconds > 0))
                 jams.push({ a: sc.startPointIndex, b: sc.endPointIndex,
@@ -1161,7 +1162,7 @@ Item {
         }
         return { coords: coords, steps: steps, distance: sum.lengthInMeters || 0,
                  duration: sum.travelTimeInSeconds || 0, delay: sum.trafficDelayInSeconds || 0,
-                 jams: jams, tt: true, via: _viaOf(steps) }
+                 jams: jams, tunnels: tunnels, tt: true, via: _viaOf(steps) }
     }
     function _ttSide(n) {   // -1 left, 1 right, for the maneuvers that only say "exit" or "ramp"
         var a = n.turnAngleInDecimalDegrees || 0
@@ -1310,7 +1311,7 @@ Item {
         if (_trafficXhr || _rerouting || _offCount > 0 || !_ttRouting || !_destCoord
                 || remainingM < 3000 || now - _trafficAt < _trafficEvery())
             return
-        var p = gps.position
+        var p = _fix
         if (p.latitudeValid && p.longitudeValid) _refreshTraffic(_copyCoord(p.coordinate))
     }
     function _refreshTraffic(here) {
@@ -1479,6 +1480,296 @@ Item {
         return idx === undefined || !_routeCum.length ? _progM : _routeCum[Math.min(idx, _routeCum.length - 1)]
     }
 
+    // --- the car's GPS or the phone's ---
+    // "car" and "phone" take that one alone. "auto" takes the car's, whose
+    // antenna sees more sky and which often counts on in a tunnel, once it
+    // has agreed with the phone's for a few seconds: nothing in what the car
+    // sends says how old it is. The phone's GPS goes on being the check, and
+    // steps in when the car's stops, hangs or is somewhere else. With no GPS
+    // on the phone (switched off, no sky) the car's is taken as it is.
+    property string positionSource: (typeof carScreen !== "undefined" && carScreen && carScreen.positionSource)
+                                    ? carScreen.positionSource : "auto"
+    property string positionFrom: ""      // whose the last position was: "car", "phone", "" = none yet
+    property bool _useCar: false
+    property var _carPos: null            // the position in use, when it is the car's
+    property var _carLast: null           // the car's last one: {c, at}, and the last one looked at:
+    property var _carSeen: null
+    property var _phone: null             // the phone's last good one: {c, at, acc, mps}
+    property int _carAgree: 0             // looks in a row that agree with the phone, that don't,
+    property int _carBad: 0
+    property int _carJumps: 0             // and that are out of reach of the one before
+    property int _carNeed: 3              // how many must agree; more after it was dropped
+    property real _carDir: -1
+    property var _carDirAt: null
+    property real _apartSum: 0            // car to phone, for the log
+    property int _apartN: 0
+    property double _apartAt: 0
+    readonly property var _nowhere: ({ latitudeValid: false, longitudeValid: false, directionValid: false, direction: 0,
+                                       speedValid: false, speed: -1, horizontalAccuracyValid: false,
+                                       coordinate: QtPositioning.coordinate(0, 0) })
+    onPositionSourceChanged: _resetSource()
+    Connections {
+        target: (typeof carScreen !== "undefined" && carScreen) ? carScreen : null
+        ignoreUnknownSignals: true
+        onCarFix: tm._gotCarFix(latitude, longitude, accuracy, speed, bearing)
+    }
+    Timer {
+        interval: 1000; repeat: true
+        running: tm._useCar && tm.positionSource === "auto"
+        onTriggered: tm._carTick()
+    }
+    function _resetSource() {
+        _useCar = false; _carPos = null; positionFrom = ""
+        _carLast = null; _carSeen = null; _phone = null; _carDir = -1; _carDirAt = null
+        _carAgree = 0; _carBad = 0; _carJumps = 0; _carNeed = 3; _apartSum = 0; _apartN = 0
+        mlog("position from " + (positionSource === "auto" ? "the car or the phone" : "the " + positionSource + " only"))
+    }
+    function _phoneNow() { return _phone && Date.now() - _phone.at < 3000 ? _phone : null }
+    // As fast as anything but the car's position says: does it have to change?
+    function _movingMps() {
+        var ph = _phoneNow()
+        return Math.max(_carSpeedGood ? carSpeed : 0, ph ? ph.mps : 0)
+    }
+    function _gotPhoneFix(p) {
+        if (positionSource === "car") return
+        var acc = p.horizontalAccuracyValid ? p.horizontalAccuracy : 0
+        if (p.latitudeValid && p.longitudeValid && acc <= 50)
+            _phone = { c: _copyCoord(p.coordinate), at: Date.now(), acc: acc, mps: p.speedValid && p.speed > 0 ? p.speed : 0 }
+        if (_useCar && _carBad === 0 && Date.now() - _carLast.at < 3000) return
+        _gotFix(p)
+    }
+    function _gotCarFix(lat, lon, acc, speed, bearing) {
+        if (positionSource === "phone") return
+        var now = Date.now(), c = QtPositioning.coordinate(lat, lon), last = _carLast
+        // The same place again while the car moves is an old one: it ages
+        // until _carTick() drops it.
+        if (last && last.c.latitude === lat && last.c.longitude === lon && _movingMps() >= 3) return
+        if (last && now - last.at > 3000) _carAgree = 0
+        _carLast = { c: c, at: now }
+        // Some cars send many a second; one is enough.
+        var seen = _carSeen
+        if (seen && now - seen.at < 900) return
+        if (seen && c.distanceTo(seen.c) > 100 + (now - seen.at) * 0.07 && ++_carJumps < 4) return
+        _carJumps = 0
+        _carSeen = _carLast
+        // Without a heading: the way it went.
+        if (bearing >= 0) _carDir = bearing
+        else if (!_carDirAt) _carDirAt = c
+        else if (c.distanceTo(_carDirAt) >= 8) { _carDir = _azimuth(_carDirAt, c); _carDirAt = c }
+        var mps = speed >= 0 ? speed : carSpeed
+        if (positionSource === "auto" && !_judgeCar(c, acc, mps, now)) return
+        if (!_useCar) { _useCar = true; mlog("using the car's GPS") }
+        _gotFix({ car: true, latitudeValid: true, longitudeValid: true, coordinate: c,
+                  directionValid: _carDir >= 0 && (mps < 0 || mps >= 0.8), direction: Math.max(0, _carDir),
+                  speedValid: mps >= 0, speed: mps, ownSpeed: speed >= 0,
+                  horizontalAccuracyValid: acc >= 0, horizontalAccuracy: acc })
+    }
+    function _azimuth(a, b) {
+        return (Math.atan2((b.longitude - a.longitude) * Math.cos(a.latitude * Math.PI / 180), b.latitude - a.latitude)
+                * 180 / Math.PI + 360) % 360
+    }
+    // Automatic: may this position of the car's be used?
+    function _judgeCar(c, acc, mps, now) {
+        var ph = _phoneNow()
+        // In and around a tunnel the phone is not the one to ask.
+        if (ph && navigating && (_onRoute || _est) && _tunnelAt(_progM, 100, 150)) ph = null
+        if (!ph) {
+            _carBad = 0
+            // None at all, or for a while: longer when it had shown the car's to be wrong.
+            return _useCar || !_phone || now - _phone.at > (_carNeed > 3 ? 60000 : 5000)
+        }
+        // Up to 2 s between the two, and what each says of itself.
+        var d = c.distanceTo(ph.c)
+        if (acc > 50 || d > 40 + 2 * Math.max(ph.mps, mps) + ph.acc + Math.max(0, acc)) {
+            _carAgree = 0
+            if (_useCar && ++_carBad >= 5)
+                _dropCar(acc > 50 ? "it is only accurate to " + Math.round(acc) + " m" : Math.round(d) + " m from the phone's")
+            return false
+        }
+        _carBad = 0
+        _apartSum += d; ++_apartN
+        if (now - _apartAt > 300000) {
+            if (_apartAt) mlog("car and phone GPS " + (_apartSum / _apartN).toFixed(0) + " m apart on average")
+            _apartAt = now; _apartSum = 0; _apartN = 0
+        }
+        return ++_carAgree >= _carNeed || _useCar
+    }
+    function _carTick() {
+        if (!_carLast || Date.now() - _carLast.at < 3000) return
+        // Standing still it may have nothing new to say.
+        if (Math.max(_movingMps(), carSpeed < 0 && !_phoneNow() ? _gpsMps : 0) >= 2) _dropCar("no new position for 3 s")
+    }
+    function _dropCar(why) {
+        _useCar = false
+        _carAgree = 0; _carBad = 0; _carNeed = 10
+        mlog("not using the car's GPS: " + why)
+    }
+
+    // --- no GPS on the route: tunnels ---
+    // Where the car is, for everything on this map: the GPS position, or while
+    // there is none worth having, an estimate with the same fields. A route
+    // says where the road goes, so how far the car has come is enough: it is
+    // moved along the line at its own speed (the car's sensor; without one,
+    // the last GPS speed). Off a route there is no estimate.
+    property var _est: null
+    readonly property var _fix: _est || _carPos || (positionSource === "car" ? _nowhere : gps.position)
+    property bool estimated: false        // for more than a moment: the marker shows it
+    // The car's own speed in m/s, -1 when it doesn't report one.
+    property real carSpeed: (typeof carScreen !== "undefined" && carScreen && carScreen.carSpeed !== undefined)
+                            ? carScreen.carSpeed : -1
+    property real _carScale: 1            // GPS speed / car speed, learnt while there is GPS
+    property int _carOdd: 0               // readings in a row that GPS contradicts
+    property real _gpsMps: 0              // speed of the last good fix
+    property double _gpsAt: 0             // ... and when it came (ms)
+    property double _estAt: 0             // up to when the way is accounted for (ms)
+    property real _estRun: 0              // metres estimated since the last good fix
+    property real _estPast: 0             // ... of them outside any known tunnel
+    property double _estHeldAt: 0         // the estimate went as far as it may (ms), or 0
+    property double _estEndAt: 0
+    property int _estStep: 0              // _curStep when GPS went
+    property double _estFrom: 0           // when GPS went (ms)
+    property real _slackM: 0              // GPS is back: how wrong the estimate may have been (m)
+    property var _tunnels: null           // [{a, b}] metres along the route; null = the server doesn't say
+    Timer {
+        interval: 1000; repeat: true
+        running: tm.navigating
+        onTriggered: tm._estTick()
+    }
+
+    readonly property bool _carSpeedGood: carSpeed >= 0 && _carOdd < 5
+    function _speedNow() { return _carSpeedGood ? carSpeed * _carScale : _gpsMps }
+    // Holds the car's speed against the GPS one: a few percent apart is the
+    // car's calibration and is taken along. Anything else five times in a row
+    // (a sensor stuck at 0, another unit) and it isn't used until it fits.
+    function _learnCarSpeed(mps) {
+        if (carSpeed < 0 || mps < 8) return
+        var r = carSpeed > 0 ? mps / carSpeed : 0
+        if (r > 0.8 && r < 1.25) { _carOdd = 0; _carScale += (r - _carScale) * 0.05 }
+        else if (++_carOdd === 5) mlog("the car's speed doesn't fit the GPS one: not used")
+    }
+    // The tunnel at m metres along the route, or one that starts within
+    // `before` metres or ended within `after`.
+    function _tunnelAt(m, before, after) {
+        for (var i = 0; _tunnels && i < _tunnels.length; i++)
+            if (m >= _tunnels[i].a - before && m <= _tunnels[i].b + (after || 0)) return _tunnels[i]
+        return null
+    }
+    // On the route, or within the first fixes after an estimate.
+    function _canEstimate() {
+        return navigating && _progKnown && _routeCum.length > 1
+               && (_est !== null || _onRoute || (_slackM > 0 && _offCount < 3))
+    }
+    // Is a fix worth more than the estimate? Without satellites the phone
+    // sends positions off by hundreds of metres (from the mobile network), or
+    // the last one again; the route would be given up for them.
+    function _fixUsable(p) {
+        if (!_canEstimate() || (_estHeldAt > 0 && Date.now() - _estHeldAt > 60000)) return true
+        // Stricter about it in a tunnel and at its ends.
+        var t = _tunnelAt(_progM, 100, _est || _slackM > 0 ? 300 : 0)
+        if (p.horizontalAccuracyValid && p.horizontalAccuracy > (t && !p.car ? 50 : 150)) return false
+        // The car's may count on in there, or wander off; the road doesn't.
+        if (p.car && t && !_phoneNow() && _distanceToRoute(p.coordinate) > offRouteM) return false
+        return !(_carSpeedGood && _speedNow() >= 3 && _lastSeen && p.coordinate.latitude === _lastSeen.latitude
+                 && p.coordinate.longitude === _lastSeen.longitude)
+    }
+    property var _lastSeen: null
+    function _gotFix(p) {
+        if (!p.latitudeValid || !p.longitudeValid || !_fixUsable(p)) { _estimate(); return }
+        // Remember the position for the next start, at most once a minute.
+        if (typeof carScreen !== "undefined" && carScreen && carScreen.lastFix !== undefined
+                && Date.now() - _fixSavedAt > 60000) {
+            _fixSavedAt = Date.now()
+            carScreen.lastFix = Qt.point(p.coordinate.latitude, p.coordinate.longitude)
+        }
+        if (!_fixLogged) {
+            _fixLogged = true
+            mlog((p.car ? "car " : "") + "GPS fix " + p.coordinate.latitude.toFixed(4) + "," + p.coordinate.longitude.toFixed(4))
+            // Now that we know where we are, zoom from the wide "waiting"
+            // view to a street-level driving zoom (unless a route already
+            // set its own zoom).
+            if (!navigating && zoom < drivingZoom)
+                zoom = drivingZoom
+        }
+        _carPos = p.car ? p : null
+        positionFrom = p.car ? "car" : "phone"
+        if (p.speedValid && p.speed >= 0) {
+            _gpsMps = p.speed
+            if (!p.car || p.ownSpeed) _learnCarSpeed(p.speed)
+        }
+        _lastSeen = _copyCoord(p.coordinate)
+        _gpsAt = Date.now(); _estAt = _gpsAt
+        if (_est) {
+            _slackM = 50 + _estRun * (_carSpeedGood ? 0.1 : 0.5)
+            _estEndAt = _gpsAt
+            _est = null
+            estimated = false
+        }
+        _moveTo(p)
+    }
+    function _estTick() {
+        if (_est || Date.now() - _gpsAt >= (_tunnelAt(_progM, 150) ? 1500 : 2000)) _estimate()
+    }
+    // Moves the car on along the route by the time since it was last moved.
+    function _estimate() {
+        var now = Date.now(), dt = Math.min(10, (now - _estAt) / 1000), mps = _speedNow()
+        _estAt = now
+        if (!_canEstimate() || (!_est && mps < 1.5)) return     // standing still: nothing to estimate
+        if (!_est) {
+            if (_slackM === 0) { _estRun = 0; _estPast = 0; _estStep = _curStep; _estFrom = _gpsAt }
+            _slackM = 0; _estHeldAt = 0
+        }
+        // How far it may go: to the end of a tunnel, and a while after it
+        // until the GPS has found itself. Without tunnels on record as far as
+        // the longest ones. Then it waits there.
+        var t = _tunnelAt(_progM, 300), most = _carSpeedGood ? (_tunnels ? 2000 : 25000) : (_tunnels ? 250 : 3000)
+        var d = Math.min(mps * dt, Math.max(0, _routeCum[_routeCum.length - 1] - _progM))
+        if (t) _estPast = 0
+        else { d = Math.min(d, Math.max(0, most - _estPast)); _estPast += d }
+        if (d > 0) _estHeldAt = 0
+        else if (mps >= 1.5 && !_estHeldAt) { _estHeldAt = now; mlog("no GPS: the estimate waits here") }
+        _progM += d; _estRun += d
+        if (!estimated && now - _estFrom > 3000) {
+            estimated = true
+            mlog("no GPS: following the route at " + (_carSpeedGood ? "the car's" : "the last known") + " speed, "
+                 + Math.round(mps * 3.6) + " km/h" + (t ? "; " + _fmtDist(t.b - _progM) + " to the end of the tunnel" : ""))
+        }
+        _est = _placeAt(_progM, mps)
+        _moveTo(_est)
+    }
+    // The place m metres along the route, as a position.
+    function _placeAt(m, mps) {
+        var c = _routeCoords, i = Math.min(_cumIndex(m), c.length - 2), len = _routeCum[i + 1] - _routeCum[i]
+        var k = len > 0 ? Math.min(1, (m - _routeCum[i]) / len) : 0, a = c[i], b = c[i + 1]
+        var dir = len > 0 ? Math.atan2((b[0] - a[0]) * Math.cos(a[1] * Math.PI / 180), b[1] - a[1]) * 180 / Math.PI
+                          : _dispHeading
+        return { latitudeValid: true, longitudeValid: true, directionValid: true, direction: (dir + 360) % 360,
+                 speedValid: _carSpeedGood, speed: mps, horizontalAccuracyValid: false,
+                 coordinate: QtPositioning.coordinate(a[1] + (b[1] - a[1]) * k, a[0] + (b[0] - a[0]) * k) }
+    }
+    // The car is at p, a GPS position or an estimate.
+    function _moveTo(p) {
+        _carLat = p.coordinate.latitude
+        _carLon = p.coordinate.longitude
+        if (follow) {
+            // First fix: snap instantly (don't animate a fly from Helsinki);
+            // afterwards the Behavior glides the display centre between fixes.
+            centerLat = p.coordinate.latitude
+            centerLon = p.coordinate.longitude
+            _resnapIfNeeded(p.coordinate)
+        }
+        _animatePan = true
+        // Drive heading-up rotation; keep the last heading when stopped
+        // (directionValid goes false at a standstill) so the map doesn't snap.
+        if (p.directionValid)
+            _dispHeading = p.direction
+        // Current speed (m/s -> km/h). Clamp tiny GPS jitter to 0 so a
+        // parked car reads 0, not 1-2 km/h of noise.
+        if (p.speedValid && p.speed >= 0)
+            speedKmh = p.speed < 0.8 ? 0 : Math.round(p.speed * 3.6)
+        if (navigating) { _updateStep(); _autoZoom() }
+        _checkSpeedLimit(p.coordinate)
+    }
+
     // Follows the car along the route (_progM). Looked for only as far on as
     // it can have come since it was last seen: a route often comes by the same
     // place again (a loop, a parallel road, the other carriageway), and with a
@@ -1489,13 +1780,17 @@ Item {
     function _followRoute(here) {
         var c = _routeCoords
         if (c.length < 2 || _routeCum.length !== c.length) return false
+        if (_est) {     // placed on it
+            _routeAt = Math.min(_cumIndex(_progM), c.length - 2); _progAt = Date.now(); _progJump = null
+            return true
+        }
         var lon = here.longitude, lat = here.latitude, now = Date.now()
-        var p = gps.position, mps = Math.max(15, (p.speedValid && p.speed >= 0 ? p.speed : 30) * 1.5)
+        var p = _fix, mps = Math.max(15, (p.speedValid && p.speed >= 0 ? p.speed : 30) * 1.5)
         function reach(since) { return 60 + Math.max(0, Math.min(600, (now - since) / 1000)) * mps }
-        var ahead = reach(_progAt)
+        var ahead = reach(_progAt) + _slackM
         if (!_progKnown) ahead = Math.max(300, ahead)
         var end = Math.min(c.length - 1, _cumIndex(_progM + ahead) + 1)
-        var seg = _progressOn(c, lon, lat, _cumIndex(_progM - 50), end)
+        var seg = _progressOn(c, lon, lat, _cumIndex(_progM - Math.max(50, _slackM)), end)
         if (seg.d > offRouteM) {
             seg = _progressOn(c, lon, lat, end, c.length - 1)
             if (seg.d > offRouteM) { _progJump = null; return false }
@@ -1515,7 +1810,7 @@ Item {
     // the planned line (the driver took a different road). Rate-limited so GPS
     // jitter or a brief detour does not spam the routing service.
     function _reroute() {
-        var p = gps.position
+        var p = _fix
         if (!p.latitudeValid || !p.longitudeValid || !_destCoord) return
         _rerouting = true
         _offCount = 0
@@ -1554,7 +1849,8 @@ Item {
     }
 
     // An OSRM route as _applyRoute takes it: {coords [[lon, lat]], steps,
-    // distance m, duration s, delay s, jams, tt, via}. A step: {text, dir, lon,
+    // distance m, duration s, delay s, jams, tt, via, tunnels: [{a, b}] route
+    // points, left out when the server doesn't mark them}. A step: {text, dir, lon,
     // lat, dist: metres to the next step, t: seconds from the start, idx:
     // its route point, navType, exit, road, lanes, label}.
     function _parseOsrm(r) {
@@ -1593,10 +1889,14 @@ Item {
             cum.push(cum[i - 1] + _metres(c[i - 1][0], c[i - 1][1], c[i][0], c[i][1]))
         _routeCum = cum
         _routeCoords = c
+        _tunnels = rt.tunnels ? rt.tunnels.map(function(t) {
+            return { a: cum[Math.min(t.a, cum.length - 1)], b: cum[Math.min(t.b, cum.length - 1)] }
+        }) : null
+        _slackM = 0
         _routeAt = 0
         _progM = 0; _progAt = Date.now(); _progKnown = false; _onRoute = false; _progJump = null
         _jams = rt.jams; _delayTotal = rt.delay; _routeTT = rt.tt
-        var first = 0, p = gps.position
+        var first = 0, p = _fix
         if (p.latitudeValid && p.longitudeValid && c.length > 1) {
             var lon = p.coordinate.longitude, lat = p.coordinate.latitude
             var seg = _segNear(c, lon, lat, 0, _reachIndex(c, catchUpM || 300))
@@ -1612,6 +1912,8 @@ Item {
                     first++
             }
         }
+        if (_est && !_progKnown) { _est = null; estimated = false }
+        _estStep = first
         _steps = rt.steps; _curStep = first; _offCount = 0; _passedFixes = 0
         _totalM = Math.round(rt.distance); _totalS = Math.round(rt.duration)
         remainingM = _totalM; remainingS = _totalS
@@ -1636,6 +1938,7 @@ Item {
     function clearRoute() {
         if (finalDest) { resumeDest = finalDest; finalDest = null }
         navigating = false
+        _est = null; estimated = false; _slackM = 0; _tunnels = null
         ++_routeGen            // an answer still on its way is for nobody
         _dropTripRequest()
         _routeCoords = []; _steps = []; _curStep = 0; _destCoord = null
@@ -1666,9 +1969,20 @@ Item {
     // Forward-only step tracker + instrument-cluster feed.
     function _updateStep() {
         if (_steps.length === 0) return
-        var p = gps.position
+        var p = _fix
         var here = (p.latitudeValid && p.longitudeValid) ? p.coordinate : null
+        var thought = _progM
         _onRoute = here ? _followRoute(here) : false
+        if (_slackM > 0 && _onRoute && !_est) {
+            // GPS is back. Turns the estimate had already passed and the car
+            // has not are shown again.
+            while (_curStep > _estStep && _stepM(_curStep - 1) > _progM + 25) _curStep--
+            if (_gpsAt - _estFrom > 3000)
+                mlog("GPS is back after " + Math.round((_gpsAt - _estFrom) / 1000) + " s and " + Math.round(_estRun)
+                     + " m: the estimate was " + Math.abs(Math.round(thought - _progM)) + " m "
+                     + (thought >= _progM ? "ahead" : "behind"))
+            _slackM = 0
+        }
         // At the maneuver: near its place, and near it along the route too (a
         // later one can be close by, on a road the route comes back on).
         while (_curStep < _steps.length - 1 && here && _stepM(_curStep) <= _progM + 100
@@ -1747,8 +2061,8 @@ Item {
         // Arrival: once we're on the final step and within the arrival radius of
         // the destination, end navigation automatically (no manual stop needed).
         // Or at the end of the route: a building can be further than that from
-        // the road.
-        if (here && _destCoord && _curStep >= _steps.length - 1
+        // the road. An estimate is not sure enough of it.
+        if (here && !_est && _destCoord && _curStep >= _steps.length - 1
                 && (here.distanceTo(_destCoord) < arrivalM
                     || (_onRoute && _routeCum[_routeCum.length - 1] - _progM < 20))) {
             mlog("arrived at destination; ending navigation")
@@ -1759,12 +2073,13 @@ Item {
         // Off-route detection: if we are consistently far from the planned line,
         // recalculate from here. A few consecutive samples (GPS updates ~1 Hz)
         // plus a rate limit avoid re-routing on noise or a single lane change.
-        if (here && _routeCoords.length > 1 && !_rerouting) {
+        // The first fixes after a tunnel are often off by a street.
+        if (here && !_est && _routeCoords.length > 1 && !_rerouting) {
             if (_distanceToRoute(here) > offRouteM)
                 _offCount++
             else
                 _offCount = 0
-            if (_offCount >= 3 && (Date.now() - _lastReroute) > 8000)
+            if (_offCount >= 3 && Date.now() - _estEndAt > 6000 && (Date.now() - _lastReroute) > 8000)
                 _reroute()
         }
     }
@@ -2586,17 +2901,20 @@ Item {
     // car's place on the map once the view was moved away from it.
     Item {
         id: marker
-        visible: gps.position.latitudeValid && gps.position.longitudeValid
+        visible: tm._fix.latitudeValid && tm._fix.longitudeValid
+        // Paler while its place is an estimate.
+        opacity: tm.estimated ? 0.75 : 1
+        Behavior on opacity { NumberAnimation { duration: 400 } }
         width: Math.max(26, tm._u * 0.075); height: width
         x: (tm.follow ? tm._canvas / 2 : tm.screenX(tm._carLon) + tileLayer.x) - width / 2
         y: (tm.follow ? tm._canvas / 2 : tm.screenY(tm._carLat) + tileLayer.y) - height / 2
-        property bool hasHeading: gps.position.directionValid
+        property bool hasHeading: tm._fix.directionValid
 
         // Rotating arrow (0° = north, clockwise), shown only with a heading.
         Item {
             anchors.fill: parent
             visible: marker.hasHeading
-            rotation: gps.position.direction
+            rotation: tm._fix.direction
             Canvas {
                 id: arrow
                 anchors.fill: parent
@@ -2706,48 +3024,10 @@ Item {
 
     PositionSource {
         id: gps
-        active: true
+        active: tm.positionSource !== "car"
         updateInterval: 1000
         onSourceErrorChanged: tm.mlog("GPS sourceError=" + sourceError + " (0=none,2=closed,...)")
         onActiveChanged: tm.mlog("GPS active=" + active + " valid=" + valid)
-        onPositionChanged: {
-            if (position.latitudeValid && position.longitudeValid) {
-                // Remember the position for the next start, at most once a minute.
-                if (typeof carScreen !== "undefined" && carScreen && carScreen.lastFix !== undefined
-                        && Date.now() - tm._fixSavedAt > 60000) {
-                    tm._fixSavedAt = Date.now()
-                    carScreen.lastFix = Qt.point(position.coordinate.latitude, position.coordinate.longitude)
-                }
-                if (!tm._fixLogged) {
-                    tm._fixLogged = true
-                    tm.mlog("GPS fix " + position.coordinate.latitude.toFixed(4) + "," + position.coordinate.longitude.toFixed(4))
-                    // Now that we know where we are, zoom from the wide "waiting"
-                    // view to a street-level driving zoom (unless a route already
-                    // set its own zoom).
-                    if (!tm.navigating && tm.zoom < tm.drivingZoom)
-                        tm.zoom = tm.drivingZoom
-                }
-                tm._carLat = position.coordinate.latitude
-                tm._carLon = position.coordinate.longitude
-                if (tm.follow) {
-                    // First fix: snap instantly (don't animate a fly from Helsinki);
-                    // afterwards the Behavior glides the display centre between fixes.
-                    tm.centerLat = position.coordinate.latitude
-                    tm.centerLon = position.coordinate.longitude
-                    tm._resnapIfNeeded(position.coordinate)
-                }
-                tm._animatePan = true
-                // Drive heading-up rotation; keep the last heading when stopped
-                // (directionValid goes false at a standstill) so the map doesn't snap.
-                if (position.directionValid)
-                    tm._dispHeading = position.direction
-                // Current speed (m/s -> km/h). Clamp tiny GPS jitter to 0 so a
-                // parked car reads 0, not 1-2 km/h of noise.
-                if (position.speedValid && position.speed >= 0)
-                    tm.speedKmh = position.speed < 0.8 ? 0 : Math.round(position.speed * 3.6)
-                if (tm.navigating) { tm._updateStep(); tm._autoZoom() }
-                tm._checkSpeedLimit(position.coordinate)
-            }
-        }
+        onPositionChanged: tm._gotPhoneFix(position)
     }
 }

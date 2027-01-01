@@ -58,6 +58,9 @@ class CarScreen : public QObject
     // screen marks it: some countries enforce limits with a tolerance. Set on
     // the car's Settings screen, persisted by the Controller.
     Q_PROPERTY(int speedTolerance READ speedTolerance WRITE setSpeedTolerance NOTIFY speedToleranceChanged)
+    // Whose GPS the map goes by: "auto", "car" or "phone" (see TileMap.qml).
+    // Set on the car's Settings screen, persisted by the Controller.
+    Q_PROPERTY(QString positionSource READ positionSource WRITE setPositionSource NOTIFY positionSourceChanged)
     // What routes keep off, where the router can: "toll", "motorway", "ferry",
     // comma-separated ("" = nothing). Set on the car's Settings screen,
     // persisted by the Controller.
@@ -110,6 +113,9 @@ class CarScreen : public QObject
     // unset); recentPlaces = newest-first [{label, lat, lon}], at most 8.
     Q_PROPERTY(QVariantMap places READ places NOTIFY placesChanged)
     Q_PROPERTY(QVariantList recentPlaces READ recentPlaces NOTIFY placesChanged)
+    // The car's own speed in m/s, -1 while the car doesn't report one. The map
+    // goes on with it where there is no GPS.
+    Q_PROPERTY(double carSpeed READ carSpeed NOTIFY carSpeedChanged)
     // Car fuel/energy level from the AAP FUEL sensor (−1 until the car reports it,
     // or when it doesn't expose the sensor). For an EV evElectric is true and
     // evLevel/evRange are the battery state-of-charge % and remaining range (km).
@@ -172,6 +178,8 @@ public:
     void setRailSide(const QString &side);
     int uiScale() const { return m_uiScale; }
     void setUiScale(int percent);
+    QString positionSource() const { return m_positionSource; }
+    void setPositionSource(const QString &source);
     int speedTolerance() const { return m_speedTolerance; }
     void setSpeedTolerance(int kmh);
     QString routeAvoid() const { return m_routeAvoid; }
@@ -222,6 +230,9 @@ public:
     Q_INVOKABLE void clearPlace(const QString &kind);
     Q_INVOKABLE void addRecentPlace(const QString &label, double lat, double lon);
     Q_INVOKABLE void removeRecentPlace(int index);
+
+    double carSpeed() const { return m_carSpeed; }
+    void setCarSpeed(double metresPerSecond);
 
     int evLevel() const { return m_evLevel; }
     int evRange() const { return m_evRange; }
@@ -287,6 +298,10 @@ signals:
     void rightHandDriveChanged();
     void railSideChanged();
     void speedToleranceChanged();
+    void positionSourceChanged();
+    // The car's own position; accuracy (m), speed (m/s) and bearing (degrees)
+    // are -1 when it doesn't say.
+    void carFix(double latitude, double longitude, double accuracy, double speed, double bearing);
     void routeAvoidChanged();
     void sentDestinationChanged();
     void uiScaleChanged();
@@ -300,6 +315,7 @@ signals:
     void mapHeadingUpChanged();
     void mapTiltChanged();
     void lastFixChanged();
+    void carSpeedChanged();
     void placesChanged();
     void energyChanged();
     void parkedChanged();
@@ -342,6 +358,7 @@ private:
     bool m_rightHandDrive = false;
     QString m_railSide = QStringLiteral("auto");
     int m_speedTolerance = 0;
+    QString m_positionSource = QStringLiteral("auto");
     QString m_routeAvoid;
     QVariantMap m_sentDestination;
     int m_uiScale = 100;
@@ -358,6 +375,7 @@ private:
     double m_evCapacityKwh = 0;
     QVariantMap m_places;
     QVariantList m_recentPlaces;
+    double m_carSpeed = -1;
     int m_evLevel = -1;
     int m_evRange = -1;
     bool m_evElectric = false;

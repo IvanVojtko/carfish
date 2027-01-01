@@ -15,6 +15,22 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   the map stayed blue. The map, routing and live traffic now use the same key.
   A key that was only given to the map moves to *Live traffic*.
 
+- **The car's own GPS.** Many cars share their position, often a better one than
+  a phone's in a pocket. *GPS position* in the car's Settings has three choices:
+  *Automatic*, *Always the car's* and *Always the phone's*. Automatic takes the
+  car's once it agrees with the phone's, and goes back to the phone's when the
+  car's stops, hangs or is somewhere else. With GPS off on the phone it goes by
+  the car alone. *Always the car's* switches the phone's GPS off; a car that
+  sends no position then has none on the map, and Settings says so.
+  Tested with a simulated car; not in a real one yet.
+- **Navigation goes on in a tunnel.** Without GPS the map stood still, and the
+  rough positions a phone gets from the mobile network could start a new route.
+  Carfish now asks the car for its own speed and moves along the route with it:
+  the map, the next turn, the car's instrument cluster and the arrival time keep
+  counting. The marker is paler while its place is an estimate. TomTom routes
+  say where tunnels are and how long; on other routing servers the car's speed
+  has to do. A car that doesn't report its speed gets the last GPS speed.
+  Tested with simulated drives; not in a real tunnel yet.
 
 ### Fixes
 - **No more blue map when a key is refused.** When the map provider refuses the

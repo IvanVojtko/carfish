@@ -335,6 +335,16 @@ void CarScreen::setUiScale(int percent)
     emit uiScaleChanged();
 }
 
+void CarScreen::setPositionSource(const QString &source)
+{
+    const QString s = source == QLatin1String("car") || source == QLatin1String("phone")
+            ? source : QStringLiteral("auto");
+    if (m_positionSource == s)
+        return;
+    m_positionSource = s;
+    emit positionSourceChanged();
+}
+
 void CarScreen::setSpeedTolerance(int kmh)
 {
     kmh = qBound(0, kmh, 30);
@@ -499,6 +509,14 @@ void CarScreen::setLastFix(const QPointF &fix)
         return;
     m_lastFix = fix;
     emit lastFixChanged();
+}
+
+void CarScreen::setCarSpeed(double metresPerSecond)
+{
+    if (m_carSpeed == metresPerSecond)
+        return;
+    m_carSpeed = metresPerSecond;
+    emit carSpeedChanged();
 }
 
 void CarScreen::setEnergySource(bool electric, bool combustion)

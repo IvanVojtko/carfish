@@ -32,16 +32,22 @@ CarPane {
         if (!pane.ok) return ""
         if (key === "side") return carScreen.rightHandDrive ? "rhd" : "lhd"
         if (key === "rail") return carScreen.railSide !== undefined ? carScreen.railSide : "auto"
+        if (key === "pos") return carScreen.positionSource !== undefined ? carScreen.positionSource : "auto"
         return carScreen.themeMode
     }
     function pick(key, v) {
         if (!pane.ok) return
         if (key === "side") carScreen.rightHandDrive = (v === "rhd")
         else if (key === "rail") carScreen.railSide = v
+        else if (key === "pos") carScreen.positionSource = v
         else carScreen.themeMode = v
     }
+    // Whose position the map has: "car", "phone" or "" (none).
+    readonly property string posFrom: pane.car && pane.car.navMap && pane.car.navMap.positionFrom !== undefined
+                                      ? pane.car.navMap.positionFrom : ""
     // What an automatic choice comes to right now.
     function nowText(key) {
+        if (key === "pos") return pane.posFrom === "" ? "no position yet" : "the " + pane.posFrom + "'s"
         if (key === "rail") return pane.car.railSide
         return pane.car.night ? "night" : "day"
     }
@@ -82,7 +88,13 @@ CarPane {
                           opts: [ { v: "auto", label: "Automatic",
                                     sub: "Follows the car's light sensor" },
                                   { v: "day", label: "Day", sub: "" },
-                                  { v: "night", label: "Night", sub: "" } ] }
+                                  { v: "night", label: "Night", sub: "" } ] },
+                        { key: "pos", title: "GPS position", name: "gps-",
+                          opts: [ { v: "auto", label: "Automatic",
+                                    sub: "The car's while it agrees with the phone's, else the phone's" },
+                                  { v: "car", label: "Always the car's",
+                                    sub: "", none: "This car has not sent a position" },
+                                  { v: "phone", label: "Always the phone's", sub: "" } ] }
                     ]
                     Column {
                         width: parent.width
@@ -97,7 +109,8 @@ CarPane {
                                 text: modelData.label
                                 description: modelData.v === "auto" && checked
                                              ? modelData.sub + " (now " + pane.nowText(sec.key) + ")"
-                                             : modelData.sub
+                                             : checked && modelData.none && pane.posFrom === ""
+                                               ? modelData.none : modelData.sub
                                 onClicked: pane.pick(sec.key, modelData.v)
                             }
                         }

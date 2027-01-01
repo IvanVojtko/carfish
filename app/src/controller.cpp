@@ -262,6 +262,11 @@ Controller::Controller(QQmlEngine *engine, QObject *parent)
         m_settings.setValue(QStringLiteral("uiScale"), m_screen->uiScale());
         m_settings.sync();
     });
+    m_screen->setPositionSource(m_settings.value(QStringLiteral("positionSource"), QStringLiteral("auto")).toString());
+    connect(m_screen, &CarScreen::positionSourceChanged, this, [this] {
+        m_settings.setValue(QStringLiteral("positionSource"), m_screen->positionSource());
+        m_settings.sync();
+    });
     m_screen->setSpeedTolerance(m_settings.value(QStringLiteral("speedTolerance"), 0).toInt());
     connect(m_screen, &CarScreen::speedToleranceChanged, this, [this] {
         m_settings.setValue(QStringLiteral("speedTolerance"), m_screen->speedTolerance());
@@ -1766,6 +1771,17 @@ void Controller::startSession(carfish::Transport *transport)
     connect(m_games, &DoomGame::pausedChanged, m_session.data(), gameAudio);
     gameAudio();
 
+    // The car's speed -> the map, for the stretches without GPS. In reverse it
+    // is negative, which the map has no use for.
+    connect(m_session.data(), &carfish::Session::carSpeed, m_screen,
+            [this](double metresPerSecond) { m_screen->setCarSpeed(qMax(0.0, metresPerSecond)); });
+
+    // The car's position -> the map, which picks between it and the phone's GPS.
+    connect(m_session.data(), &carfish::Session::carLocation, m_screen,
+            [this](const carfish::CarLocation &l) {
+                emit m_screen->carFix(l.latitude, l.longitude, l.accuracy, l.speed, l.bearing);
+            });
+
     // What the car runs on -> chargers or petrol stations on the map.
     connect(m_session.data(), &carfish::Session::energySource,
             m_screen, &CarScreen::setEnergySource);
@@ -2171,6 +2187,7 @@ void Controller::leaveCar()
     // No car, no game: and the next car must report "parked" afresh.
     m_games->stop();
     m_screen->setDrivingStatus(-1);
+    m_screen->setCarSpeed(-1);
 }
 
 void Controller::endSession(const QString &reason, bool keepScene)

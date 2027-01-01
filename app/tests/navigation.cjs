@@ -60,11 +60,19 @@ function map() {
         _progM: 0, _progAt: 0, _progKnown: false, _onRoute: false, _progJump: null,
         _tripGen: 0, tripBusy: false, tripFailed: false, tripLabel: "", finalDest: null, resumeDest: null,
         avoid: "", avoidRefused: false, routingUrl: "https://router.example", trafficKey: "", _ttRouting: false,
-        _trafficXhr: null, _trafficSent: 0, _trafficAt: 0, _fasterMutedUntil: 0, _fasterShown: 0
+        _trafficXhr: null, _trafficSent: 0, _trafficAt: 0, _fasterMutedUntil: 0, _fasterShown: 0,
+        _est: null, estimated: false, carSpeed: -1, _carScale: 1, _carOdd: 0, _gpsMps: 0, _gpsAt: 0, _estAt: 0,
+        _estRun: 0, _estPast: 0, _estHeldAt: 0, _estEndAt: 0, _estStep: 0, _estFrom: 0, _slackM: 0, _tunnels: null,
+        _lastSeen: null, _fixSavedAt: 0, _fixLogged: true, _carLat: 0, _carLon: 0, _animatePan: true, _dispHeading: 0,
+        positionSource: "auto", positionFrom: "", _useCar: false, _carPos: null, _carLast: null, _carSeen: null,
+        _phone: null, _carAgree: 0, _carBad: 0, _carJumps: 0, _carNeed: 3, _carDir: -1, _carDirAt: null,
+        _apartSum: 0, _apartN: 0, _apartAt: 0, _nowhere: noFix
     });
+    Object.defineProperty(t, "_fix", { get: () => t._est || t._carPos || (t.positionSource === "car" ? t._nowhere : t.gps.position) });
+    Object.defineProperty(t, "_carSpeedGood", { get: () => t.carSpeed >= 0 && t._carOdd < 5 });
     for (const f of functions) vm.runInContext(f.text, t, { filename: file, lineOffset: f.start });
     t.mlog = s => log.push(s);
-    t.recenter = () => {};
+    t.recenter = t._resnapIfNeeded = t._autoZoom = t._checkSpeedLimit = () => {};
     t.log = log;
     t.arrivedAt = null;
     return t;
@@ -211,6 +219,344 @@ test("400 noisy drives: no turn early, none missed, all arrive", () => {
         if (!t.arrivedAt || t.arrivedAt.coordinate.distanceTo(at(...pts.at(-1))) > 60) ++wrong.lost;
     }
     check("drives with a turn shown early / late / not arrived", wrong, { early: 0, late: 0, lost: 0 });
+});
+
+// ---------------------------------------------------------------- no GPS
+
+// Drives the route for real, a second at a time: GPS outside the gaps
+// [[from, to] metres], the car's own speed from `sensor` (true m/s -> what it
+// reports), `inGap` what the phone sends instead of a fix there (or nothing).
+// seen: every second {s: where the car is, m: where the map has it, ...}.
+function ride(pts, turns, o) {
+    const t = drive(pts, turns, fix(...pts[0], 0, 0)), cum = t.rt.cum, seen = [];
+    t._tunnels = o.tunnels === undefined ? null : o.tunnels && o.tunnels.map(([a, b]) => ({ a, b }));
+    for (let s = 0; s < (o.until || cum.at(-1)) && t.navigating; ) {
+        const v = typeof o.speed === "function" ? o.speed(s, seen.length) : o.speed;
+        now += 1000; s = Math.min(cum.at(-1), s + v);
+        let i = 0; while (i < pts.length - 2 && cum[i + 1] <= s) ++i;
+        const k = (s - cum[i]) / (cum[i + 1] - cum[i]), a = pts[i], b = pts[i + 1];
+        const x = a[0] + (b[0] - a[0]) * k, y = a[1] + (b[1] - a[1]) * k;
+        const dir = (Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI + 360) % 360;
+        if (o.sensor) t.carSpeed = o.sensor(v);
+        const gap = o.gaps.some(([from, to]) => s >= from && s < to);
+        const p = gap ? o.inGap && o.inGap(x, y, seen.length) : Object.assign(fix(x, y, dir, v),
+                                                   { horizontalAccuracyValid: true, horizontalAccuracy: 8 });
+        if (p) { t.gps.position = p; t._gotFix(p); }
+        if (t.navigating) t._estTick();
+        seen.push({ s, v, gap, m: t._progM, step: t._curStep, est: t.estimated, left: t.remainingM, x, y });
+    }
+    t.seen = seen;
+    t.worst = (from, to) => Math.max(...seen.filter(q => q.s >= from && q.s < to).map(q => Math.abs(q.s - q.m)));
+    return t;
+}
+// 1 km, then 5 km of tunnel that bends, with an exit 200 m after it.
+const ALP = [[0, 0], [1000, 0], [3000, 500], [5000, 0], [6000, -400], [6200, -400], [6200, -3000]];
+const alpCum = route(ALP, [0]).cum, IN = alpCum[1], OUT = alpCum[4];
+const alp = o => ride(ALP, [0, 5, 6], Object.assign({ speed: 25, gaps: [[IN, OUT + 60]], tunnels: [[IN, OUT]] }, o));
+
+test("a 5 km tunnel with the car's speed: the map goes on, and so does the card", () => {
+    const t = alp({ speed: s => s < 2000 ? 25 : s < 3500 ? 12 : 22, sensor: v => v * 1.03 });
+    check("furthest off (m)", t.worst(0, 1e9), v => v < 60);
+    check("turn shown in the tunnel", t.seen.filter(q => q.gap).every(q => q.step === 1), true);
+    check("marked as an estimate", t.seen.filter(q => q.s > IN + 150 && q.s < OUT).every(q => q.est), true);
+    check("and not after it", t.seen.at(-2).est, false);
+    check("way left, in the middle", (q => q.left - (alpCum.at(-1) - q.s))(t.seen.find(q => q.s > 3500)), v => Math.abs(v) < 60);
+    check("reroutes", t.reroutes, 0);
+    check("arrived", t.arrivedAt !== null, true);
+    check("the log tells how good it was", t.log.some(l => /GPS is back after \d+ s and \d+ m: the estimate was \d+ m (ahead|behind)/.test(l)), true);
+});
+
+test("the same route on a server that doesn't mark tunnels", () => {
+    const t = alp({ sensor: v => v, tunnels: null });
+    check("furthest off (m)", t.worst(0, 1e9), v => v <= 50);      // the 2 s it waits for a fix
+    check("reroutes", t.reroutes, 0);
+});
+
+test("a jam in the tunnel: the car stands, the map stands", () => {
+    const t = alp({ speed: (s, i) => s > 2500 && i < 400 ? 0 : 25, sensor: v => v, until: 7000 });
+    check("furthest off (m)", t.worst(0, 1e9), v => v < 40);
+});
+
+test("positions from the mobile network in the tunnel are not believed", () => {
+    for (const acc of [90, 800, 3000]) {
+        const t = alp({ sensor: v => v, inGap: (x, y) => Object.assign(fix(x + 300, y + 700),
+                                     { horizontalAccuracyValid: true, horizontalAccuracy: acc }) });
+        check(`accuracy ${acc} m: furthest off`, t.worst(0, 1e9), v => v < 30);
+        check(`accuracy ${acc} m: reroutes`, t.reroutes, 0);
+    }
+});
+
+test("the last position again and again is no GPS", () => {
+    const t = alp({ sensor: v => v, inGap: () => Object.assign(fix(990, 0, 90, 25),
+                                     { horizontalAccuracyValid: true, horizontalAccuracy: 8 }) });
+    check("furthest off (m)", t.worst(0, 1e9), v => v < 30);
+    check("reroutes", t.reroutes, 0);
+});
+
+test("no speed from the car: the last GPS speed, and no further than the tunnel", () => {
+    // Slower inside than before it: the estimate runs ahead and waits outside.
+    const t = alp({ speed: s => s < IN ? 25 : 15 });
+    check("never beyond", Math.max(...t.seen.filter(q => q.gap).map(q => q.m)), v => v <= OUT + 300);
+    check("right again 10 s after it", t.worst(OUT + 210, 1e9), v => v < 30);
+    check("the turn after the tunnel", t.seen.filter(q => q.s > OUT + 90 && q.s < OUT + 170).every(q => q.step === 1), true);
+    check("reroutes", t.reroutes, 0);
+    check("arrived", t.arrivedAt !== null, true);
+});
+
+test("a turn passed too early by the estimate comes back", () => {
+    const pts = [[0, 0], [2000, 0], [2000, 600], [2000, 3000]];
+    const t = ride(pts, [0, 1, 2, 3], { speed: s => s < 500 ? 30 : 20, gaps: [[500, 1800]], tunnels: null });
+    check("had passed it", Math.max(...t.seen.filter(q => q.gap).map(q => q.step)), v => v >= 2);
+    check("shown again", t.seen.filter(q => q.s > 1830 && q.s < 1960).every(q => q.step === 1), true);
+    check("reroutes", t.reroutes, 0);
+    check("arrived", t.arrivedAt !== null, true);
+});
+
+test("a sensor stuck at 0, or in km/h, is not used", () => {
+    for (const sensor of [() => 0, v => v * 3.6]) {
+        const t = alp({ sensor });
+        check("furthest off (m)", t.worst(0, 1e9), v => v < 40);
+        check("said so", t.log.filter(l => /not used/.test(l)).length, 1);
+    }
+});
+
+test("GPS comes and goes at the end of a tunnel, a street off at first", () => {
+    const t = alp({ sensor: v => v, gaps: [[IN, OUT - 200], [OUT - 150, OUT + 30]],
+                    inGap: null });
+    check("furthest off (m)", t.worst(0, 1e9), v => v < 30);
+    const u = alp({ sensor: v => v, gaps: [[IN, OUT + 80]], inGap: (x, y, i) => x > 5950 ? Object.assign(fix(x, y - 80, 110, 25),
+                    { horizontalAccuracyValid: true, horizontalAccuracy: 30 }) : null });
+    check("reroutes", u.reroutes, 0);
+    check("arrived", u.arrivedAt !== null, true);
+});
+
+test("the road above the tunnel, with good GPS, is a wrong turn", () => {
+    const t = drive(ALP, [0, 5, 6]);
+    t._tunnels = [{ a: IN, b: OUT }]; t.carSpeed = 25;
+    for (let x = 25; x <= 3000; x += 25) {
+        const p = Object.assign(fix(x, x > 1000 ? Math.min(150, (x - 1000) / 2) * -1 : 0, 100, 25),
+                                { horizontalAccuracyValid: true, horizontalAccuracy: 10 });
+        now += 1000; t.gps.position = p; t._gotFix(p); t._estTick();
+    }
+    check("reroutes", t.reroutes, v => v >= 1);
+});
+
+test("standing at a light or off the route, silence from the GPS estimates nothing", () => {
+    const t = ride(ALP, [0, 5, 6], { speed: 25, gaps: [], sensor: v => v, until: 500 });
+    const m0 = t._progM;
+    t.carSpeed = 0; for (let i = 0; i < 60; ++i) { now += 1000; t._estTick(); }
+    check("stayed", [t._progM, t._est], [m0, null]);
+    t.carSpeed = 20; t._onRoute = false; for (let i = 0; i < 60; ++i) { now += 1000; t._estTick(); }
+    check("off the route", [t._progM, t._est], [m0, null]);
+});
+
+test("no arrival on an estimate, and no end of the road passed", () => {
+    const t = ride(ALP, [0, 5, 6], { speed: 25, gaps: [[alpCum[5] + 500, 1e9]], sensor: v => v });
+    for (let i = 0; i < 30; ++i) { now += 1000; t._estTick(); }
+    check("still on the way", [t.navigating, Math.round(t._progM)], [true, Math.round(alpCum.at(-1))]);
+});
+
+test("a new route in the tunnel: the estimate goes on along it", () => {
+    const t = alp({ sensor: v => v, until: 3000 }), left = t.remainingM;
+    const rt = route(ALP, [0, 5, 6]); rt.tunnels = [{ a: 1, b: 4 }];
+    t._applyRoute(rt, true);
+    check("same place", t.remainingM, v => Math.abs(v - left) < 5);
+    now += 1000; t._estTick();
+    check("25 m on", Math.round(left - t.remainingM), v => Math.abs(v - 25) < 5);
+    check("its tunnel", t._tunnels.map(q => [Math.round(q.a), Math.round(q.b)]), [[IN, OUT].map(Math.round)]);
+    t.clearRoute();
+    check("over with the route", [t._est, t.estimated], [null, false]);
+});
+
+test("TomTom is asked for tunnels, and its answer read", () => {
+    const t = map();
+    check("asked", /&sectionType=tunnel(&|$)/.test(t._ttUrl(at(0, 0), at(1, 1), "")), true);
+    const r = t._parseTomTom({ legs: [{ points: [0, 1, 2, 3].map(i => ({ longitude: i, latitude: 0 })) }],
+        sections: [{ sectionType: "TUNNEL", startPointIndex: 1, endPointIndex: 2 }] });
+    check("read", r.tunnels, [{ a: 1, b: 2 }]);
+});
+
+// ------------------------------------------------------ the car's GPS or the phone's
+
+// Drives a line of points for real at v m/s, a second at a time. phone(q) and
+// car(q) say what each GPS reports at q = {i, x, y, v, dir}: {x, y, acc,
+// speed, dir} (missing: nothing), true for the truth. shown: where the map has it.
+function both(o) {
+    const pts = o.pts || [[0, 0], [20000, 0]], t = o.route ? drive(pts, [0, pts.length - 1], noFix) : map();
+    const cum = route(pts, [0]).cum, shown = [];
+    t.positionSource = o.mode || "auto"; t.gps.position = noFix;
+    if (o.tunnels) t._tunnels = o.tunnels.map(([a, b]) => ({ a, b }));
+    for (let i = 0, s = 0; i < o.secs; ++i) {
+        const v = typeof o.v === "function" ? o.v(i) : o.v === undefined ? 20 : o.v;
+        now += 500; s += v;
+        let k = 0; while (k < pts.length - 2 && cum[k + 1] <= s) ++k;
+        const f = (s - cum[k]) / (cum[k + 1] - cum[k]), a = pts[k], b = pts[k + 1];
+        const q = { i, v, s, x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f,
+                    dir: (Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI + 360) % 360 };
+        if (o.sensor !== false) t.carSpeed = v;
+        const truth = { x: q.x, y: q.y, acc: 5, speed: v, dir: q.dir };
+        const say = g => { const r = g && g(q); return r === true ? truth : r ? Object.assign({}, truth, r) : null; };
+        const p = say(o.phone), c = say(o.car);
+        if (p) {
+            t.gps.position = Object.assign(fix(p.x, p.y, v > 0.8 ? p.dir : -1, p.speed),
+                                           { horizontalAccuracyValid: true, horizontalAccuracy: p.acc });
+            t._gotPhoneFix(t.gps.position);
+        }
+        now += 500;
+        if (c) for (let n = 0; n < (o.rate || 1); ++n) t._gotCarFix(c.y / m, c.x / m, c.acc, c.speed, c.dir);
+        if (t._useCar && t.positionSource === "auto") t._carTick();
+        if (o.route && t.navigating) t._estTick();
+        const at = t._fix.latitudeValid ? t._fix.coordinate : null;
+        shown.push({ i, from: t.positionFrom, off: at ? Math.hypot(at.longitude * m - q.x, at.latitude * m - q.y) : null,
+                     at, s, dir: t._fix.direction, est: t._est !== null });
+    }
+    t.shown = shown;
+    t.froms = shown.map(w => w.from).filter((w, i, a) => i === 0 || w !== a[i - 1]);
+    t.off = (a, b) => Math.max(...shown.slice(a, b).map(w => w.off === null ? 1e9 : w.off));
+    return t;
+}
+const near = q => ({ x: q.x + 2, y: q.y - 2 });      // what a user measured: 1 to 3 m
+
+test("automatic: the car's GPS once it agrees with the phone's", () => {
+    for (const rate of [1, 10]) {
+        const t = both({ secs: 60, phone: () => true, car: near, rate });
+        check("first the phone's, then the car's", t.froms, ["phone", "car"]);
+        check("within seconds", t.shown.findIndex(w => w.from === "car"), v => v >= 2 && v <= 5);
+        check("off (m)", t.off(0, 60), v => v < 25);
+    }
+});
+
+test("automatic: one second of the car's messages is one look at them", () => {
+    const t = map(); let n = 0; t._gotFix = () => n++;
+    for (let i = 0; i < 100; ++i) { now += 100; t._gotCarFix(0.1, 0.1 + i * 2 / m, 3, 20, 90); }
+    check("positions taken in 10 s", n, v => v >= 9 && v <= 12);
+});
+
+test("automatic: phone GPS off, the car's alone and at once", () => {
+    const t = both({ secs: 30, car: near });
+    check("source", t.froms, ["car"]);
+    check("off (m)", t.off(0, 30), v => v < 5);
+});
+
+test("automatic: phone GPS switched off on the way", () => {
+    const t = both({ secs: 60, phone: q => q.i < 30, car: near });
+    check("source", t.froms, ["phone", "car"]);
+    const u = both({ secs: 60, phone: q => q.i < 30, car: q => q.i >= 29 && near(q) });
+    check("the car's only came then", u.froms, ["phone", "car"]);
+    check("taken soon", u.shown.findIndex(w => w.from === "car"), v => v <= 37);
+});
+
+test("automatic: only the mobile network left on the phone", () => {
+    const t = both({ secs: 40, phone: q => ({ x: q.x + 900, acc: 1200 }), car: near });
+    check("the car's from the start on", t.froms.at(-1), "car");
+    check("off (m)", t.off(2, 40), v => v < 5);
+});
+
+test("automatic: a car without a position", () => {
+    const t = both({ secs: 30, phone: () => true });
+    check("source", t.froms, ["phone"]);
+});
+
+test("automatic: the car's stops, hangs, or is somewhere else: the phone's", () => {
+    const cases = { stops: q => q.i < 20 && near(q), hangs: q => q.i < 20 ? near(q) : { x: 402, y: -2 },
+                    "is 500 m off": q => q.i < 20 ? near(q) : { x: q.x, y: q.y + 500 },
+                    "says 300 m": q => q.i < 20 ? near(q) : { x: q.x, y: q.y, acc: 300 } };
+    for (const [what, car] of Object.entries(cases)) {
+        const t = both({ secs: 60, phone: () => true, car });
+        check(what + ": source", t.froms, ["phone", "car", "phone"]);
+        check(what + ": off at most (m)", t.off(0, 60), v => v <= 85);          // 4 s behind, for a moment
+        check(what + ": off later (m)", t.off(26, 60), v => v <= 15);
+        check(what + ": said so once", t.log.filter(l => /not using the car's GPS/.test(l)).length, 1);
+    }
+    // Wrong from the start: never used.
+    const t = both({ secs: 60, phone: () => true, car: q => ({ x: q.x + 400 }) });
+    check("never right: source", t.froms, ["phone"]);
+});
+
+test("automatic: one wild position changes nothing", () => {
+    const t = both({ secs: 40, phone: () => true, car: q => q.i === 20 ? { x: q.x, y: q.y + 2000 } : near(q) });
+    check("off (m)", t.off(0, 40), v => v < 25);
+    const u = both({ secs: 40, car: q => q.i === 20 ? { x: q.x, y: q.y + 2000 } : near(q) });
+    check("also without the phone's (m)", u.off(0, 40), v => v < 25);
+});
+
+test("automatic: back to the car's when it is right again, not at once", () => {
+    const t = both({ secs: 90, phone: () => true, car: q => q.i >= 20 && q.i < 40 ? { y: q.y + 500 } : near(q) });
+    check("source", t.froms, ["phone", "car", "phone", "car"]);
+    check("after some seconds", t.shown.findLastIndex(w => w.from === "phone"), v => v >= 47 && v <= 52);
+});
+
+test("automatic: a stop at a light, the car silent meanwhile", () => {
+    const t = both({ secs: 90, v: i => i >= 20 && i < 60 ? 0 : 20, phone: () => true, car: q => (q.v > 0 || q.i < 22) && near(q) });
+    check("not dropped", t.log.filter(l => /not using/.test(l)), []);
+    check("off (m)", t.off(0, 90), v => v < 25);
+    check("the car's again", t.shown.at(-1).from, "car");
+});
+
+test("always the phone's, always the car's", () => {
+    const wild = q => ({ x: q.x, y: q.y + 500 });
+    const p = both({ mode: "phone", secs: 30, phone: () => true, car: near });
+    check("phone", [p.froms, p.off(0, 30) < 15], [["phone"], true]);
+    const c = both({ mode: "car", secs: 30, phone: () => true, car: wild });
+    check("car, even where the phone disagrees", [c.froms, Math.round(c.off(5, 30))], [["car"], 500]);
+    const n = both({ mode: "car", secs: 30, phone: () => true });
+    check("a car without one: no position", [n.froms, n.shown.every(w => w.at === null)], [[""], true]);
+    const q = both({ mode: "phone", secs: 30, car: near });
+    check("the phone without one: no position", [q.froms, q.shown.every(w => w.at === null)], [[""], true]);
+});
+
+test("changing it on the way", () => {
+    const t = both({ secs: 20, phone: () => true, car: near });
+    check("automatic", t.positionFrom, "car");
+    t.positionSource = "phone"; t._resetSource();
+    now += 500; t._gotCarFix(1, 1, 3, 20, 90);
+    check("the car's no more", [t._carPos, t.positionFrom], [null, ""]);
+    t._gotPhoneFix(t.gps.position);
+    check("the phone's", t.positionFrom, "phone");
+    t.positionSource = "car"; t._resetSource();
+    check("none until the car sends one", t._fix.latitudeValid, false);
+    t._gotCarFix(0, 500 / m, 3, 20, 90);
+    check("the car's", [t.positionFrom, t._fix.latitudeValid], ["car", true]);
+});
+
+test("a car that sends no heading, or no speed", () => {
+    const t = both({ secs: 40, pts: [[0, 0], [400, 0], [400, 4000]], car: q => ({ x: q.x, y: q.y, dir: -1, speed: -1 }) });
+    check("east, then north", [t.shown[10].dir, t.shown[35].dir].map(Math.round), [90, 0]);
+    check("the car's speed sensor", t.speedKmh, 72);
+    t._carScale = 0.95;                                       // learnt from the phone's
+    for (let i = 1; i < 30; ++i) { now += 1000; t._gotCarFix((4000 + i * 20) / m, 400 / m, -1, -1, -1); }
+    check("its own speed teaches it nothing", t._carScale, 0.95);
+});
+
+test("tunnel: the car counts on, the phone is lost", () => {
+    const o = { route: true, pts: ALP, secs: 380, tunnels: [[IN, OUT]] };
+    const dark = q => q.s >= IN && q.s < OUT + 60;
+    for (const phone of [q => !dark(q), q => dark(q) ? { x: q.x + 300, y: q.y + 700, acc: 30 } : true]) {
+        const t = both(Object.assign({}, o, { phone, car: near }));
+        check("the car's all the way", t.froms, ["phone", "car"]);
+        check("no estimate", t.shown.slice(5, 370).some(w => w.est), false);
+        check("off (m)", t.off(5, 370), v => v < 25);
+        check("reroutes", t.reroutes, 0);
+    }
+});
+
+test("tunnel: both lost, or the car's wanders off: the estimate", () => {
+    const o = { route: true, pts: ALP, secs: 380, tunnels: [[IN, OUT]] };
+    const dark = q => q.s >= IN && q.s < OUT + 60;
+    for (const car of [q => !dark(q) && near(q), q => dark(q) ? { x: 990, y: 0 } : near(q),
+                       q => dark(q) ? { x: q.x, y: q.y + (q.s - IN) * 0.3, acc: 20 } : near(q)]) {
+        const t = both(Object.assign({}, o, { phone: q => !dark(q), car }));
+        check("estimated in the middle", t.shown.slice(100, 250).every(w => w.est), true);
+        check("off (m)", t.off(5, 370), v => v <= 60);
+        check("reroutes", t.reroutes, 0);
+    }
+});
+
+test("the log of it names no place", () => {
+    const t = both({ secs: 700, phone: () => true, car: q => q.i % 200 > 150 ? { y: q.y + 500 } : near(q) });
+    check("lines", t.log.length, v => v > 3);
+    check("no coordinates", t.log.filter(l => /\d\.\d{3}/.test(l)), []);
+    check("how far apart", t.log.some(l => /car and phone GPS \d+ m apart on average/.test(l)), true);
 });
 
 // ------------------------------------------------------- distance and time
