@@ -1,5 +1,7 @@
 #include "mainvolume.h"
 
+#include "pulserouter.h"
+
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusVariant>
@@ -16,32 +18,6 @@ Q_LOGGING_CATEGORY(lcVolume, "aap.volume")
 
 static const char kPath[] = "/com/meego/mainvolume2";
 static const char kIface[] = "com.Meego.MainVolume2";
-static const char kConnName[] = "carfish-pulseaudio";
-
-// PulseAudio's D-Bus server is a peer socket; its address is published on the
-// session bus. Empty connection (isConnected() false) when unavailable, e.g. on
-// a desktop build without module-dbus-protocol / mainvolume.
-static QDBusConnection pulseBus()
-{
-    {
-        QDBusConnection existing(QString::fromLatin1(kConnName));
-        if (existing.isConnected())
-            return existing;
-    }
-    // Gone (PulseAudio restarted) or never made: connect afresh.
-    QDBusConnection::disconnectFromPeer(QString::fromLatin1(kConnName));
-    QDBusMessage call = QDBusMessage::createMethodCall(
-        QStringLiteral("org.PulseAudio1"), QStringLiteral("/org/pulseaudio/server_lookup1"),
-        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
-    call << QStringLiteral("org.PulseAudio.ServerLookup1") << QStringLiteral("Address");
-    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 1000);
-    QString address;
-    if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
-        address = reply.arguments().first().value<QDBusVariant>().variant().toString();
-    if (address.isEmpty())
-        return QDBusConnection(QString::fromLatin1(kConnName)); // not connected
-    return QDBusConnection::connectToPeer(address, QString::fromLatin1(kConnName));
-}
 
 static bool getUint(QDBusConnection &bus, const char *prop, uint *out)
 {

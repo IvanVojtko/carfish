@@ -138,6 +138,7 @@ add_executable(carfish
     src/media/audiosource.cpp
     src/media/aacencoder.cpp
     src/media/mainvolume.cpp
+    src/media/pulserouter.cpp
     src/media/callaudiolog.cpp
     src/media/micreceiver.cpp
     src/media/carscreen.cpp

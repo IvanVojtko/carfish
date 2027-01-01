@@ -11,6 +11,8 @@
 
 #include "aacencoder.h"
 #include "mainvolume.h"
+#include "pcmedge.h"
+#include "pulserouter.h"
 
 #include <carfish/pcmgain.h>
 #include <carfish/streams.h>
@@ -56,6 +58,12 @@ public:
     // session is already up, because new streams are re-adopted on every tick.
     bool start(const QString &device, int sampleRate, int channels, QString *error);
     void stop() override;
+    // The car was asked for audio focus: capture from now on, with the players
+    // already on the capture sink, but send nothing until start(). Music that
+    // plays (often started by the car's own Bluetooth) is silent on the phone
+    // from here instead of playing there until the car answers. Undone, and the
+    // streams given back, after kPrepareMs or by stop().
+    void prepare(int sampleRate, int channels) override;
     // A phone call is up (ringing, dialling, active or held). The call's voice
     // goes over Bluetooth HFP, so like Android we play no media meanwhile:
     // capture stops, playing players are paused and the phone's own volume and
@@ -90,6 +98,9 @@ private slots:
 
 private:
     static int onNewSample(GstAppSink *sink, void *self);
+    void setOnMonitor(bool on);        // our record stream is (not) on the capture sink's monitor
+    void takeOver();                   // that is so: now the players, then the volume
+    void beginForwarding();            // the car wants it: volume up, paused players on, audio out
     bool startCapture(QString *error); // start() minus the bookkeeping, for resume
     void stopCapture();
     void resumeCapture();              // m_resume: capture again after a call / a failed start
@@ -147,6 +158,14 @@ private:
     MainVolume m_volume;       // phone media volume held at the top while capturing
     QStringList m_pausedPlayers; // paused by us when the car took audio focus
     QString m_startDevice;     // as passed to start(), for resumeCapture()
+    PulseRouter m_router;      // moves streams the moment PulseAudio reports them
+    PcmEdge m_edge;            // no clicks where audio starts and stops
+    bool m_prepared = false;   // prepare() without a start() yet
+    QTimer m_prepareTimeout;
+    bool m_tookOver = false;   // the players are on the capture sink
+    QTimer m_takeOverLate;     // takeOver() even if our stream is not seen on the monitor
+    QElapsedTimer m_settle;    // since beginForwarding(); invalid: nothing goes to the car
+    int m_skipChunks = 0;      // still holding audio from before the move to the monitor
     bool m_wanted = false;     // the car has given us media audio focus (start() .. stop())
     bool m_callHold = false;   // a phone call is up: no capture
     QElapsedTimer m_released;  // since capture last stopped (invalid: never)

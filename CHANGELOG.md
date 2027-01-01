@@ -15,6 +15,7 @@ page. Built and tested for Sailfish OS 5.1.0.11.
   the map stayed blue. The map, routing and live traffic now use the same key.
   A key that was only given to the map moves to *Live traffic*.
 
+
 ### Fixes
 - **No more blue map when a key is refused.** When the map provider refuses the
   API key, the car shows OpenStreetMap instead, and the settings page says so.
@@ -39,6 +40,17 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 - **Touches land where the finger is on that Suzuki.** The car names its
   800x480 touch panel as 480x800. Until now *Car screen* had to be set to
   *video frame* by hand.
+- **No burst of loud music from the phone.** Every song that started while the
+  car was connected first played on the phone's own speaker for about a quarter
+  of a second, at full volume, before it moved to the car. It now moves at once.
+  Music that already plays when the car connects goes quiet on the phone while
+  the car is asked for its speakers, instead of playing on until it answers; if
+  the car says no, or nothing for 3 seconds, it is back on the phone.
+- **No pops when the car's audio starts.** The car got a fraction of a second of
+  sound and then nothing for up to 2 seconds, and the music began and ended in
+  the middle of a wave. Now nothing is sent until the sound runs steadily, a
+  little silence goes ahead of it, and it fades in. Measured on a phone with a
+  simulated car; not confirmed in a real one yet.
 - **No more crash when the app is closed.** After a session Carfish crashed on
   almost every exit: Sailfish's graphics plugin gives the phone's pages and the
   car screen one shared object, and Qt deleted it twice. Closing it during a

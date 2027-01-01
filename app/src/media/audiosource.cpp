@@ -148,6 +148,12 @@ void AudioSource::setPhoneInCall(bool inCall)
     });
 }
 
+// How long prepare() waits for start(). Cars answer within about 2 s.
+static const int kPrepareMs = 3000;
+// From raising the volume to the first audio for the car: the step must not be
+// heard in it, and our stream has to have settled on the monitor.
+static const int kSettleMs = 150;
+
 AudioSource::AudioSource(QObject *parent)
     : carfish::AudioStream(parent)
 {
@@ -170,6 +176,18 @@ AudioSource::AudioSource(QObject *parent)
     connect(&m_resume, &QTimer::timeout, this, &AudioSource::resumeCapture);
     m_stallWatch.setInterval(1000);
     connect(&m_stallWatch, &QTimer::timeout, this, &AudioSource::checkPipeline);
+    connect(&m_router, &PulseRouter::recordOnMonitor, this, &AudioSource::setOnMonitor);
+    // Counted exactly by the next check, which every stream event triggers.
+    connect(&m_router, &PulseRouter::playerTaken, this, [this] { m_playingInputs = qMax(1, m_playingInputs); });
+    m_takeOverLate.setSingleShot(true);
+    m_takeOverLate.setInterval(1000);
+    connect(&m_takeOverLate, &QTimer::timeout, this, &AudioSource::takeOver);
+    m_prepareTimeout.setSingleShot(true);
+    m_prepareTimeout.setInterval(kPrepareMs);
+    connect(&m_prepareTimeout, &QTimer::timeout, this, [this] {
+        if (m_prepared)
+            stopCapture();
+    });
 }
 
 AudioSource::~AudioSource()
@@ -179,6 +197,15 @@ AudioSource::~AudioSource()
 
 bool AudioSource::start(const QString &device, int sampleRate, int channels, QString *error)
 {
+    if (m_prepared && m_pipeline && device == m_startDevice && sampleRate == m_sampleRate
+        && channels == m_channels) {
+        m_prepared = false;
+        m_prepareTimeout.stop();
+        m_wanted = true;
+        if (m_tookOver)
+            beginForwarding();
+        return true;
+    }
     stop();
     m_wanted = true;
     m_startDevice = device;
@@ -205,6 +232,24 @@ bool AudioSource::start(const QString &device, int sampleRate, int channels, QSt
     m_resumeTries = 0;
     m_resume.start(2000);
     return false;
+}
+
+void AudioSource::prepare(int sampleRate, int channels)
+{
+    const bool loopback = m_requestedDevice == QLatin1String("@DEFAULT_MONITOR@") || m_requestedDevice.isEmpty();
+    if (!loopback || m_wanted || m_pipeline || m_callHold || s_inCall
+        || (m_callEnded.isValid() && m_callEnded.elapsed() < kAfterCallMs))
+        return;
+    stopCapture();
+    m_startDevice = m_requestedDevice;
+    m_sampleRate = sampleRate;
+    m_channels = channels;
+    m_prepared = true;
+    QString error;
+    if (startCapture(&error))
+        m_prepareTimeout.start();
+    else
+        m_prepared = false; // start() says why, if it still is so then
 }
 
 void AudioSource::setCallActive(bool active)
@@ -248,9 +293,16 @@ void AudioSource::resumeCapture()
         m_resume.start(2000);
 }
 
+// In this order, each step once the one before has happened: our record stream
+// onto the capture sink's monitor, the players onto the capture sink
+// (takeOver()), the volume up, the first audio to the car (beginForwarding()).
+// Players first made the silent sink, with nobody listening yet, render up to
+// 2 s ahead, and the car ran dry for that long right after its first chunks.
 bool AudioSource::startCapture(QString *error)
 {
+    const bool prepared = m_prepared;
     stopCapture();
+    m_prepared = prepared;
     ++s_startGen;
     const QString device = m_startDevice;
     // Loopback mode: create a dedicated capture sink, redirect media into it,
@@ -260,7 +312,15 @@ bool AudioSource::startCapture(QString *error)
     if (m_loopback) {
         if (!ensureCaptureSink(&src, error))
             return false;
-        adoptPlayers(); // move whatever is already playing into the capture sink
+        if (!m_router.start(m_captureSink, QString::fromLatin1(kClientName))) {
+            if (m_prepared) {
+                m_captureModule.clear();
+                m_captureSink.clear();
+                m_loopback = false;
+                return false; // only worth it when it is quick and can be undone
+            }
+            adoptPlayers(); // move whatever is already playing into the capture sink
+        }
     }
     if (!buildPipeline(src, error)) {
         if (m_loopback)
@@ -270,23 +330,61 @@ bool AudioSource::startCapture(QString *error)
     if (m_loopback) {
         m_watch.start();
         startPulseEvents();
-        // The capture is taken after each stream's (phone media) volume: hold
-        // it at the top so the car gets full-scale audio, as from Android.
-        // Done after adoptPlayers() so the phone speaker never plays it loud.
-        m_volume.boost();
-        const QString v = m_volume.takeLog();
-        if (!v.isEmpty())
-            emit log(v);
-        // Music we paused when the car took audio focus comes back with it.
-        for (const QString &name : m_pausedPlayers) {
-            QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(
-                name, QStringLiteral("/org/mpris/MediaPlayer2"),
-                QStringLiteral("org.mpris.MediaPlayer2.Player"), QStringLiteral("Play")));
-            emit log(QStringLiteral("media audio: resumed %1").arg(name));
-        }
-        m_pausedPlayers.clear();
+        if (m_router.isActive())
+            m_takeOverLate.start();
+        else
+            takeOver();
+    } else {
+        m_settle.start();
     }
     return true;
+}
+
+void AudioSource::setOnMonitor(bool on)
+{
+    on = on && m_pipeline;
+    if (on == m_onMonitor)
+        return;
+    m_onMonitor = on;
+    if (!on)
+        return;
+    // What was recorded before the move, possibly from the microphone, is
+    // still on its way through the pipeline.
+    m_skipChunks = 2;
+    emit captureChanged(m_device);
+    takeOver();
+}
+
+void AudioSource::takeOver()
+{
+    if (m_tookOver || !m_pipeline || !m_loopback)
+        return;
+    m_tookOver = true;
+    m_takeOverLate.stop();
+    m_router.takePlayers();
+    m_recheck.start(); // and what only the pactl check recognises
+    if (!m_prepared)
+        beginForwarding();
+}
+
+void AudioSource::beginForwarding()
+{
+    // The capture is taken after each stream's (phone media) volume: hold
+    // it at the top so the car gets full-scale audio, as from Android.
+    // Done after takeOver() so the phone speaker never plays it loud.
+    m_volume.boost();
+    const QString v = m_volume.takeLog();
+    if (!v.isEmpty())
+        emit log(v);
+    // Music we paused when the car took audio focus comes back with it.
+    for (const QString &name : m_pausedPlayers) {
+        QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(
+            name, QStringLiteral("/org/mpris/MediaPlayer2"),
+            QStringLiteral("org.mpris.MediaPlayer2.Player"), QStringLiteral("Play")));
+        emit log(QStringLiteral("media audio: resumed %1").arg(name));
+    }
+    m_pausedPlayers.clear();
+    m_settle.start();
 }
 
 // Watch PulseAudio for stream changes so a capture re-parked onto the mic is
@@ -572,7 +670,8 @@ void AudioSource::releasePlayers()
     // A ringing phone may already have corked the streams (its audio policy
     // does), while the player still thinks it plays: ask the players then, or
     // Spotify runs on unheard through the call.
-    const bool pause = playing || m_callHold;
+    // After prepare() alone the car never took the music: nothing to pause.
+    const bool pause = (playing && !m_prepared) || m_callHold;
     if (pause)
         pauseForLater();
 
@@ -787,20 +886,16 @@ void AudioSource::pinFrom(const QStringList &lines)
             if (target < 0 || curSource != target) {
                 ++moved;
                 // Off the monitor (on the mic): mute until the move lands.
-                m_onMonitor = false;
+                setOnMonitor(false);
                 pactlAsync({QStringLiteral("move-source-output"), QString::number(idx), m_device},
-                           [this](bool ok, const QStringList &) {
-                    m_onMonitor = ok && m_pipeline;
-                    if (ok)
-                        emit captureChanged(m_device);
-                });
+                           [this](bool ok, const QStringList &) { setOnMonitor(ok); });
             } else {
                 verified = true;
             }
         }
     }
     if (!moved)
-        m_onMonitor = verified;
+        setOnMonitor(verified);
     if (moved) {
         qCInfo(lcAudio) << "capture was off the monitor; moving it back onto" << m_device;
     } else if (!found) {
@@ -863,8 +958,17 @@ void AudioSource::stopCapture()
     m_checkBusy = m_checkAgain = false;
     m_watch.stop();
     m_recheck.stop();
+    m_takeOverLate.stop();
+    m_prepareTimeout.stop();
     stopPulseEvents();
+    if (m_prepared && !m_callHold && !s_inCall)
+        m_router.giveBack(); // nothing was paused: it just plays on where it was
+    m_router.stop();
     teardownPipeline();
+    m_tookOver = false;
+    m_settle.invalidate();
+    m_edge.reset();
+    m_gated = true;
     m_aac.stop();
     m_aacFailed = false;
     if (m_loopback)
@@ -872,6 +976,7 @@ void AudioSource::stopCapture()
     if (m_loopback)
         m_released.start();
     m_loopback = false;
+    m_prepared = false;
 }
 
 void AudioSource::teardownPipeline()
@@ -980,17 +1085,25 @@ void AudioSource::handleChunk(const QByteArray &data, quint64 timestampUs)
         emit log(tr("media audio: capture delivers again"));
         m_stallRestarts = 0;
     }
+    // Nothing at all until the capture has settled: the car starts playing with
+    // its first chunk, and a hole right after it is a loud pop.
+    if (!m_settle.isValid() || m_settle.elapsed() < kSettleMs)
+        return;
     // Loopback mode: only real media may reach the car. Until our capture is
     // verified on the monitor (droid starts it on the mic and can move it back
     // there later), or when nothing is playing into the capture sink, send
     // silence instead -- same size, so the stream timing is unchanged.
-    const bool pass = !m_loopback || (m_onMonitor && m_playingInputs > 0);
+    const bool stale = m_skipChunks > 0;
+    if (stale)
+        --m_skipChunks;
+    const bool pass = !m_loopback || (m_onMonitor && m_playingInputs > 0 && !stale);
     if (pass != !m_gated) {
         m_gated = !pass;
         qCInfo(lcAudio) << (pass ? "media audio: forwarding" : "media audio: muted")
                         << "(on monitor:" << m_onMonitor << ", playing streams:" << m_playingInputs << ")";
     }
-    QByteArray out = pass ? data : QByteArray(data.size(), '\0');
+    QByteArray out = data;
+    m_edge.apply(out, pass, m_sampleRate, m_channels);
     if (m_codec == carfish::AudioCodec::Aac) {
         // The silence is encoded too: the car's decoder keeps its timing.
         if (!m_aac.isRunning()) {
