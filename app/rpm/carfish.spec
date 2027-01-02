@@ -105,9 +105,13 @@ install -D -m 0644 %{buildroot}%{_datadir}/%{name}/config/carfish-autostart.serv
 
 %post
 # Load the new udev rule and apply it to an already-present accessory node so
-# wired Android Auto works without replugging.
+# wired Android Auto works without replugging. Trigger that one node only: a
+# trigger for all of "misc" makes udev re-apply the stock rules to every misc
+# device, which on the Jolla Phone (JP2601) resets /dev/uinput to an owner the
+# fingerprint HAL cannot open, and fingerprint unlock is lost at the HAL's
+# next restart.
 udevadm control --reload-rules >/dev/null 2>&1 || :
-udevadm trigger --subsystem-match=misc >/dev/null 2>&1 || :
+udevadm trigger --subsystem-match=misc --sysname-match=usb_accessory >/dev/null 2>&1 || :
 # Make the system bus pick up the new D-Bus policies without a reboot.
 dbus-send --system --type=method_call --dest=org.freedesktop.DBus \
     / org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || :

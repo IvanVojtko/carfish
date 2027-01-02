@@ -4,6 +4,17 @@ Carfish: phone-side Android Auto (projection) for Sailfish OS. Each release
 has an aarch64 RPM on its [GitHub release](https://github.com/IvanVojtko/carfish/releases)
 page. Built and tested for Sailfish OS 5.1.0.11.
 
+## Unreleased
+
+### Fixes
+- **Installing Carfish could cost the Jolla Phone its fingerprint unlock.** The
+  install step refreshed the permissions of every system device node of one
+  kind instead of only the USB accessory node it needs. On the Jolla Phone
+  (2026) that left the fingerprint sensor's service unable to restart, so
+  hours or days later fingerprint unlock stopped working, sometimes until the
+  fingerprint service was restarted by hand. The install step now touches the
+  accessory node only.
+
 ## 1.0.0-rc5 (2027-01-01)
 
 The fifth release candidate for 1.0.0: the map works with OSM Scout Server 4,
