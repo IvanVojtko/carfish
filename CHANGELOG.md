@@ -7,6 +7,23 @@ page. Built and tested for Sailfish OS 5.1.0.11.
 ## Unreleased
 
 ### Fixes
+- **USB: a car that stopped asking for Android Auto.** A Suzuki (Bosch head
+  unit) started Android Auto only when the cable went in while Carfish was
+  already waiting. After it had seen the phone any other way (plugged in first,
+  or a session ended with the cable still in) it never asked again, over
+  replugs and a phone restart. The likely cause: the phone's system answers
+  "yes" to a car's request at any time, also when Carfish is not listening, and
+  then nothing follows. Three changes:
+  - After a session Carfish keeps the phone as the car's accessory for as long
+    as the cable is in, as an Android phone does. Normal USB (charging mode,
+    file transfer) is back a few seconds after the cable is pulled.
+  - A car that has the phone on its USB and does not ask gets Android Auto
+    offered anyway, once: after 10 s, or after 3 s when it had asked before
+    Carfish was waiting. If the car says nothing to it within 8 s, Carfish goes
+    back to waiting.
+  - The log says what the car did when it does not start Android Auto.
+
+  Tested with a simulated car only; not in a real one yet.
 - **Installing Carfish could cost the Jolla Phone its fingerprint unlock.** The
   install step refreshed the permissions of every system device node of one
   kind instead of only the USB accessory node it needs. On the Jolla Phone

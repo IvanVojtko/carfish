@@ -321,6 +321,8 @@ private:
     void setState(const QString &state);
     void scrubOldLog();
     void startSession(carfish::Transport *transport);
+    void startUsbSession(const QString &ffsDir); // on the helper's accessory gadget
+    void dropUnaskedSession();                   // the car ignored an accessory it had not asked for
     void startMirrorLinkSession(const QString &interface, const QString &address);
     QString mirrorLinkUuid();              // stable per install: the car remembers the phone by it
     // keepScene: the car is expected back shortly (see keepCarScene()).
@@ -337,6 +339,7 @@ private:
     QSettings m_settings;
     bool m_logLocation = false; // keep GPS positions in the log (setting logLocation)
     bool m_usbAuto = false;         // the running USB attempt was started by a cable plug
+    bool m_usbUnasked = false;      // the wired session runs on an accessory the car has not asked for (yet)
     bool m_launchedForCar = false;  // the app was launched by carfish-autostartd
     int m_usbAutoPrevMode = 0;      // the mode to put back if no car answers
     QString m_wirelessTarget;       // next wireless start: only this BlueZ device

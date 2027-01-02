@@ -64,6 +64,8 @@
 #include <QTextStream>
 #include <QUuid>
 
+#include <memory>
+
 Q_LOGGING_CATEGORY(lcCtl, "aap.controller")
 
 // Durable log on the device so diagnostics survive closing the app; read it
@@ -1629,7 +1631,29 @@ void Controller::start(int mode)
         connect(m_usbHelper, &carfish::UsbGadgetClient::ready, this, [this](const QString &ffsDir) {
             m_usbSwitchTimer.stop();
             appendLog(tr("USB accessory gadget ready (%1)").arg(ffsDir));
-            startSession(new carfish::UsbFfsTransport(ffsDir, this));
+            m_usbUnasked = false;
+            startUsbSession(ffsDir);
+        });
+        // The car has the phone on its USB and does not ask for Android Auto:
+        // the helper put the accessory there all the same (a head unit that
+        // got "yes" from the phone's kernel once, with Carfish not waiting,
+        // does not ask again). Whether the car takes it shows in its first
+        // bytes; without them the helper takes it away again (retracted).
+        connect(m_usbHelper, &carfish::UsbGadgetClient::unasked, this, [this](const QString &ffsDir) {
+            appendLog(tr("USB: the car has not asked for Android Auto; coming to it as an accessory anyway (%1)")
+                          .arg(ffsDir));
+            setState(tr("Trying the car without its request (USB)"));
+            m_usbUnasked = true;
+            // An automatic start gives up 15 s after the plug: this try gets its time.
+            if (m_usbAuto && m_usbAutoTimer.remainingTime() < 12000)
+                m_usbAutoTimer.start(12000);
+            startUsbSession(ffsDir);
+        });
+        connect(m_usbHelper, &carfish::UsbGadgetClient::retracted, this, [this](const QString &why) {
+            if (!m_usbUnasked)
+                return;
+            appendLog(tr("USB: the car did not take the accessory (%1); waiting for it to ask").arg(why));
+            dropUnaskedSession();
         });
         m_usbHelper->start();
         break;
@@ -1639,6 +1663,39 @@ void Controller::start(int mode)
         startSession(carfish::TcpTransport::server(kHeadUnitServerPort, this));
         break;
     }
+}
+
+// A wired session on the accessory the helper built. The car's first bytes
+// are reported back: an accessory the car did not ask for stays only then.
+void Controller::startUsbSession(const QString &ffsDir)
+{
+    auto *transport = new carfish::UsbFfsTransport(ffsDir, this);
+    auto once = std::make_shared<QMetaObject::Connection>();
+    *once = connect(transport, &carfish::Transport::dataReceived, this, [this, once] {
+        disconnect(*once);
+        if (m_usbHelper)
+            m_usbHelper->carAnswered();
+        if (!m_usbUnasked)
+            return;
+        m_usbUnasked = false;
+        // As when the car asks (startRequested): the cable is this car's.
+        m_usbAuto = false;
+        m_usbAutoTimer.stop();
+        m_resumeWireless = false;
+        m_resumeDevice.clear();
+        appendLog(tr("USB: the car talks to the accessory: Android Auto without its start request"));
+    });
+    startSession(transport);
+}
+
+// The car said nothing to the accessory it had not asked for. The helper goes
+// on waiting for the car, and so do we: only this try's session goes.
+void Controller::dropUnaskedSession()
+{
+    m_usbUnasked = false;
+    leaveCar();
+    keepCarScene();
+    setState(tr("Waiting for the car (USB)"));
 }
 
 void Controller::startSession(carfish::Transport *transport)
@@ -1861,7 +1918,11 @@ void Controller::startSession(carfish::Transport *transport)
     connect(m_mpris, &MprisController::positionChanged, m_session.data(), [this] { pushMediaStatus(); });
     connect(m_session.data(), &carfish::Session::finished, this, [this](const QString &reason) {
         appendLog(tr("Session ended: %1").arg(reason));
-        if (m_mode == Wireless && m_running && m_wireless) {
+        if (m_mode == Usb && m_running && m_usbUnasked && m_usbHelper) {
+            // The try on a car that had not asked (see the unasked handler):
+            // the helper is still waiting for the car.
+            dropUnaskedSession();
+        } else if (m_mode == Wireless && m_running && m_wireless) {
             // Auto-reconnect: re-arm the wireless bring-up so a dropped car comes
             // back on its own, without a manual Stop/Start. Stays registered with
             // BlueZ throughout; the next readyForProjection replaces the session.
@@ -2265,8 +2326,11 @@ void Controller::endSession(const QString &reason, bool keepScene)
     }
     m_usbSwitchTimer.stop();
     m_leds->stop();
+    m_usbUnasked = false;
     if (m_usbHelper) {
-        m_usbHelper->stop(); // restores usb-moded / the normal USB gadget
+        // The helper puts the normal USB gadget (usb-moded) back, at once or,
+        // after a session with the car and the cable still in, when it is pulled.
+        m_usbHelper->stop();
         m_usbHelper->deleteLater();
         m_usbHelper = nullptr;
     }
